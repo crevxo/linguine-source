@@ -1,0 +1,74 @@
+import SwiftUI
+import AppKit
+
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    func applicationDidFinishLaunching(_ n: Notification) {
+        // Only ever one Linguine. Two copies would fight over the same switch.
+        let mine = Bundle.main.bundleIdentifier ?? "com.linguine.app"
+        let others = NSRunningApplication.runningApplications(withBundleIdentifier: mine)
+            .filter { $0.processIdentifier != ProcessInfo.processInfo.processIdentifier }
+        if !others.isEmpty {
+            NSApp.terminate(nil)
+            return
+        }
+        Controller.shared.start()
+    }
+    // Never leave the hardware switches flipped after we exit.
+    func applicationWillTerminate(_ n: Notification) { Controller.shared.stop() }
+
+    /// Shortcuts drives these through its "Open URL" action:
+    ///   linguine://topup      linguine://discharge   linguine://calibrate
+    ///   linguine://pause      linguine://resume      linguine://cancel
+    ///   linguine://limit?value=75
+    func application(_ application: NSApplication, open urls: [URL]) {
+        let c = Controller.shared
+        for url in urls {
+            switch url.host ?? url.path.replacingOccurrences(of: "/", with: "") {
+            case "topup":     c.topUp()
+            case "discharge": if !c.isDischarging { c.toggleDischarge() }
+            case "calibrate": c.startCalibration()
+            case "pause":     c.pauseCharging(true)
+            case "resume":    c.pauseCharging(false)
+            case "cancel":    c.cancelJobs()
+            case "limit":
+                let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
+                if let v = items?.first(where: { $0.name == "value" })?.value, let n = Int(v) {
+                    Settings.shared.chargeLimit = n
+                    c.tick()
+                }
+            default: break
+            }
+        }
+    }
+    func applicationShouldTerminateAfterLastWindowClosed(_ s: NSApplication) -> Bool { false }
+}
+
+@main
+struct LinguineApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) var delegate
+    @ObservedObject var c = Controller.shared
+    @ObservedObject var settings = Settings.shared
+
+    var body: some Scene {
+        MenuBarExtra {
+            RootView()
+        } label: {
+            // The app's own mark, not a second battery meter.
+            Image(nsImage: Self.barImage)
+        }
+        .menuBarExtraStyle(.window)
+    }
+
+    private static let barImage: NSImage = {
+        let img: NSImage
+        if let url = Bundle.main.url(forResource: "MenuBarIcon", withExtension: "png"),
+           let loaded = NSImage(contentsOf: url) {
+            img = loaded
+        } else {
+            img = NSImage(systemSymbolName: "circle.dashed", accessibilityDescription: "Linguine")!
+        }
+        img.size = NSSize(width: 21, height: 21)
+        img.isTemplate = true
+        return img
+    }()
+}

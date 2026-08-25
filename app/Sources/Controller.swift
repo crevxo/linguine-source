@@ -1,0 +1,391 @@
+import Foundation
+import Combine
+import AppKit
+
+enum Mode: String {
+    case limiting        // holding at the ceiling
+    case charging        // below ceiling, letting it charge
+    case discharging     // forcing drain with the charger attached
+    case toppingUp       // one-shot run to 100%
+    case calibrating     // drain to floor, then a full charge
+    case heatHold        // paused because the battery is hot
+    case paused          // held by hand or by a scheduled task
+    case onBattery       // unplugged, nothing to do
+}
+
+/// Owns the two hardware switches and decides when to flip them.
+final class Controller: ObservableObject {
+    static let shared = Controller()
+
+    @Published private(set) var battery = BatterySnapshot()
+    @Published private(set) var mode: Mode = .onBattery
+    @Published private(set) var daemonUp = false
+    @Published private(set) var supported = true
+    @Published var statusNote = ""
+    @Published private(set) var gateClosed = false
+    @Published private(set) var flow = PowerFlow()
+
+    private var timer: Timer?
+    private var signalSources: [DispatchSourceSignal] = []
+    private let s = Settings.shared
+
+    // One-shot jobs. These persist, so a crash, a logout or an update doesn't
+    // silently abandon something you started — an overnight top up especially.
+    private var topUpActive = false        { didSet { saveJobs() } }
+    private var calibrationPhase: Int = 0  { didSet { saveJobs() } }   // 0 off, 1 draining, 2 recharging
+    private var dischargeActive = false    { didSet { saveJobs() } }
+    private var manualPause = false        { didSet { saveJobs() } }
+    private var keepTopUp = false          { didSet { saveJobs() } }   // don't undo a top up you asked for
+    private var restoringJobs = false
+    private var heatHolding = false          // drives the resume hysteresis
+
+    /// Heat protection resumes a few degrees below where it stopped, so it
+    /// can't flap on and off around a single threshold.
+    private let heatResumeMarginC = 3.0
+
+    private init() {}
+
+    private struct Jobs: Codable {
+        var topUp = false, discharge = false, pause = false, keepTopUp = false
+        var calibration = 0
+        var savedAt = Date()
+    }
+
+    private func saveJobs() {
+        guard !restoringJobs else { return }
+        let j = Jobs(topUp: topUpActive, discharge: dischargeActive, pause: manualPause,
+                     keepTopUp: keepTopUp, calibration: calibrationPhase)
+        if let raw = try? JSONEncoder().encode(j) { UserDefaults.standard.set(raw, forKey: "jobs") }
+    }
+
+    private func restoreJobs() {
+        guard let raw = UserDefaults.standard.data(forKey: "jobs"),
+              let j = try? JSONDecoder().decode(Jobs.self, from: raw) else { return }
+        // A job left over from days ago isn't something you're still waiting on.
+        guard Date().timeIntervalSince(j.savedAt) < 24 * 3600 else { return }
+        restoringJobs = true
+        topUpActive = j.topUp
+        dischargeActive = j.discharge
+        manualPause = j.pause
+        keepTopUp = j.keepTopUp
+        calibrationPhase = j.calibration
+        restoringJobs = false
+    }
+
+    func start() {
+        // Scriptable control, so Shortcuts / the terminal can drive it too.
+        DistributedNotificationCenter.default().addObserver(
+            forName: Notification.Name("com.linguine.command"),
+            object: nil, queue: .main) { [weak self] note in
+                guard let self, let cmd = note.object as? String else { return }
+                switch cmd {
+                case "discharge": if !self.isDischarging { self.toggleDischarge() }
+                case "topup":     self.topUp()
+                case "cancel":    self.cancelJobs()
+                default:          break
+                }
+        }
+        // Nothing can watch the battery while the mac is asleep, so decide
+        // before it goes under and re-decide the moment it comes back.
+        let ws = NSWorkspace.shared.notificationCenter
+        ws.addObserver(forName: NSWorkspace.willSleepNotification,
+                       object: nil, queue: .main) { [weak self] _ in self?.prepareForSleep() }
+        ws.addObserver(forName: NSWorkspace.didWakeNotification,
+                       object: nil, queue: .main) { [weak self] _ in
+                           guard let self else { return }
+                           self.log("woke   — battery \(self.battery.percent)%, gate \(self.gateClosed ? "closed" : "open")")
+                           self.tick()
+                       }
+
+        SMC.detect()
+        restoreJobs()
+
+        // Clear the hardware, then let the first tick re-apply whatever job is
+        // genuinely still running. Anything else was stale.
+        SMC.forceDischarge(false)
+        if !s.keepLimitAfterQuit { SMC.holdCharging(false) }
+
+        // applicationWillTerminate never runs when the process is signalled,
+        // which is how logout, launchctl and updates stop us. Catch it.
+        for sig in [SIGTERM, SIGINT, SIGHUP] {
+            signal(sig, SIG_IGN)
+            let src = DispatchSource.makeSignalSource(signal: sig, queue: .main)
+            src.setEventHandler { [weak self] in
+                self?.stop()
+                exit(0)
+            }
+            src.resume()
+            signalSources.append(src)
+        }
+
+        tick()
+        timer = Timer.scheduledTimer(withTimeInterval: 5.0, repeats: true) { [weak self] _ in self?.tick() }
+        RunLoop.main.add(timer!, forMode: .common)
+    }
+
+    func stop() {
+        timer?.invalidate()
+        // Force-discharge is never left on — it would look like a dead charger.
+        SMC.forceDischarge(false)
+        if !s.keepLimitAfterQuit { SMC.holdCharging(false) }
+    }
+
+    /// A job you started by hand is a request to charge, so sleep doesn't
+    /// cancel it. Otherwise the gate shuts so an unattended mac can't run past
+    /// the limit while nothing is watching.
+    private func prepareForSleep() {
+        battery = Battery.read()   // the cached snapshot can be five seconds old
+        guard daemonUp else { log("sleeping — helper offline, did nothing"); return }
+        guard s.pauseChargingOnSleep else {
+            log("sleeping — battery \(battery.percent)%, pause-on-sleep is off, left charging alone")
+            return
+        }
+        guard !topUpActive, !isCalibrating, !dischargeActive else {
+            log("sleeping — battery \(battery.percent)%, a job you started is running, left it alone")
+            return
+        }
+        guard battery.isPluggedIn else {
+            log("sleeping — battery \(battery.percent)%, on battery power, nothing to do")
+            return
+        }
+        let was = gateClosed
+        hold(true)
+        log("sleeping — battery \(battery.percent)%, gate was \(was ? "closed" : "open"), now closed")
+    }
+
+    /// Written to ~/Library/Logs/Linguine-sleep.log, since nothing can watch
+    /// this happen live.
+    private func log(_ line: String) {
+        let f = DateFormatter(); f.dateFormat = "MMM d HH:mm:ss"
+        let entry = "\(f.string(from: Date()))  \(line)\n"
+        let url = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Logs/Linguine-sleep.log")
+        if let h = try? FileHandle(forWritingTo: url) {
+            h.seekToEndOfFile(); h.write(Data(entry.utf8)); try? h.close()
+        } else {
+            try? Data(entry.utf8).write(to: url)
+        }
+    }
+
+    /// The percentage decisions are made against.
+    private var level: Double {
+        s.useHardwarePercent ? battery.rawPercent : Double(battery.percent)
+    }
+
+    func tick() {
+        // The helper serves one request at a time, and a per-app power sample
+        // holds it for about a second. Reading through that would block the
+        // main thread, so this tick sits it out.
+        if PowerMonitor.shared.sampling { return }
+
+        battery = Battery.read()
+        if let held = SMC.chargingHeld() {
+            daemonUp = true
+            supported = true
+            gateClosed = held
+        } else if Daemon.isReachable {
+            // The helper answered, so the read failed for the other reason:
+            // we don't know this chip's keys. Re-probe in case it just started.
+            daemonUp = true
+            supported = SMC.detect() != .unsupported
+            if supported, let held = SMC.chargingHeld() { gateClosed = held }
+        } else {
+            daemonUp = false
+        }
+        if daemonUp {
+            flow = PowerFlow.read(adapterRating: battery.adapterWatts,
+                                  pluggedIn: battery.isPluggedIn)
+            History.shared.record(level: battery.rawPercent,
+                                  tempF: Temp.f(battery.temperatureC))
+        }
+        guard daemonUp, supported else { mode = .onBattery; return }
+
+        runDueTasks()
+
+        // Plugged in above the limit with nothing else going on: get back down.
+        if s.autoDischarge, battery.isPluggedIn, !dischargeActive, !topUpActive,
+           !isCalibrating, !manualPause, !keepTopUp, level > Double(s.chargeLimit) + 0.5 {
+            dischargeActive = true
+            setDischarge(true)
+            statusNote = "Draining to \(s.chargeLimit)%"
+        }
+
+        // Manual discharge overrides everything.
+        if dischargeActive {
+            if !SMC.isDischargeEngaged { setDischarge(true) }
+            // Discharge exists to get you back down to your limit. No separate target.
+            if level <= Double(s.chargeLimit) {
+                setDischarge(false); dischargeActive = false
+                statusNote = ""
+            } else {
+                mode = .discharging; return
+            }
+        }
+
+        // Heat outranks every charging job, including a top up or a calibration
+        // you started. Those are the longest unattended charges there are, so
+        // they're exactly when this has to apply.
+        if battery.isPluggedIn && s.heatProtection {
+            let hot = battery.temperatureC >= s.heatThresholdC
+            let cooled = battery.temperatureC <= s.heatThresholdC - heatResumeMarginC
+            if hot || (heatHolding && !cooled) {
+                heatHolding = true
+                mode = .heatHold
+                hold(true); return
+            }
+        }
+        heatHolding = false
+
+        if calibrationPhase != 0 { runCalibration(); return }
+
+        // Physically unplugged: nothing to control. Unplugging is also what
+        // ends a top up's protection — you've taken the charge and gone.
+        guard battery.isPluggedIn else {
+            mode = .onBattery
+            keepTopUp = false
+            hold(false)
+            return
+        }
+
+        if topUpActive {
+            if level >= 99.5 {
+                topUpActive = false
+                // You asked to be full. Nothing drains you back down until you
+                // unplug and actually use it.
+                keepTopUp = true
+                statusNote = ""
+            } else {
+                mode = .toppingUp
+                hold(false); return
+            }
+        }
+
+        if manualPause {
+            mode = .paused
+            hold(true); return
+        }
+
+        let ceiling = Double(s.chargeLimit)
+        let floor = s.sailingEnabled ? ceiling - Double(s.sailingDelta) : ceiling
+
+        if level >= ceiling {
+            mode = .limiting
+            hold(true)
+        } else if level < floor {
+            mode = .charging
+            hold(false)
+        } else {
+            // Inside the sailing band: keep doing whatever we were doing,
+            // so it drifts down instead of trickling at the ceiling.
+            mode = gateClosed ? .limiting : .charging
+        }
+    }
+
+    /// Compares against the state read at the top of this tick instead of
+    /// asking the helper again.
+    private func hold(_ on: Bool) {
+        guard gateClosed != on else { return }
+        if SMC.holdCharging(on) { gateClosed = on }
+    }
+
+    private func setDischarge(_ on: Bool) {
+        SMC.forceDischarge(on)
+        if !on { hold(false) }
+    }
+
+    // MARK: - user actions
+
+    func toggleDischarge() {
+        keepTopUp = false
+        dischargeActive.toggle()
+        setDischarge(dischargeActive)
+        statusNote = dischargeActive ? "Draining to \(s.chargeLimit)%" : ""
+        tick()
+    }
+
+    func topUp() {
+        topUpActive = true
+        statusNote = "Topping up to 100%"
+        tick()
+    }
+
+    func cancelJobs() {
+        topUpActive = false
+        dischargeActive = false
+        calibrationPhase = 0
+        manualPause = false
+        setDischarge(false)
+        statusNote = ""
+        tick()
+    }
+
+    func pauseCharging(_ on: Bool) {
+        manualPause = on
+        if !on { statusNote = "" }
+        tick()
+    }
+
+    // MARK: - scheduled tasks
+
+    private func runDueTasks() {
+        let store = ScheduleStore.shared
+        let now = Date()
+        for task in store.tasks where task.isDue(now) {
+            switch task.action {
+            case .setLimit:
+                s.chargeLimit = task.limitValue
+                store.record("Set limit to \(task.limitValue)%")
+            case .topUp:
+                topUpActive = true
+                statusNote = "Topping up to 100%"
+                store.record("Started top up")
+            case .calibrate:
+                calibrationPhase = 1
+                statusNote = "Calibrating — draining to 5%"
+                store.record("Started calibration")
+            case .discharge:
+                if !dischargeActive {
+                    dischargeActive = true
+                    setDischarge(true)
+                    statusNote = "Draining to \(s.chargeLimit)%"
+                }
+                store.record("Started discharge")
+            case .pause:
+                manualPause = true
+                store.record("Paused charging")
+            }
+            store.markRan(task.id)
+        }
+    }
+
+    func startCalibration() {
+        calibrationPhase = 1
+        statusNote = "Calibrating — draining to 5%"
+        tick()
+    }
+
+    private func runCalibration() {
+        if calibrationPhase == 1 {
+            mode = .calibrating
+            if level <= 5 {
+                calibrationPhase = 2
+                setDischarge(false)
+                statusNote = "Calibrating — charging to 100%"
+            } else if battery.isPluggedIn {
+                setDischarge(true)
+            }
+        } else if calibrationPhase == 2 {
+            mode = .calibrating
+            hold(false)
+            if level >= 99.5 {
+                calibrationPhase = 0
+                statusNote = "Calibration complete"
+            }
+        }
+    }
+
+    var isDischarging: Bool { dischargeActive }
+    var isToppingUp: Bool { topUpActive }
+    var isCalibrating: Bool { calibrationPhase != 0 }
+    var isPaused: Bool { manualPause }
+}
