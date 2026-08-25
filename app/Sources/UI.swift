@@ -86,6 +86,7 @@ struct RootView: View {
     @ObservedObject var power = PowerMonitor.shared
     @ObservedObject var history = History.shared
     @ObservedObject var schedule = ScheduleStore.shared
+    @ObservedObject var updater = Updater.shared
 
     // One panel at a time.
     enum Panel { case power, stats, schedule, settings }
@@ -98,6 +99,7 @@ struct RootView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 15) {
+            if updater.available != nil { UpdateBanner() }
             header
             limitControl
             actions

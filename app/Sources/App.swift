@@ -12,6 +12,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         Controller.shared.start()
+        Updater.shared.checkOnLaunch()
     }
     // Never leave the hardware switches flipped after we exit.
     func applicationWillTerminate(_ n: Notification) { Controller.shared.stop() }
