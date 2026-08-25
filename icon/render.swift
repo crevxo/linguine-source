@@ -64,7 +64,7 @@ func appIcon(_ size: Int) -> CGImage {
     c.addPath(squircle); c.clip()
 
     let bg = CGGradient(colorsSpace: space, colors: [
-        rgb(62, 58, 72), rgb(20, 18, 25)] as CFArray, locations: [0, 1])!
+        rgb(70, 48, 34), rgb(30, 19, 13)] as CFArray, locations: [0, 1])!
     c.drawLinearGradient(bg, start: CGPoint(x: rect.minX, y: rect.maxY),
                          end: CGPoint(x: rect.maxX, y: rect.minY), options: [])
 
@@ -84,25 +84,13 @@ func appIcon(_ size: Int) -> CGImage {
     c.clip()
     // Pale and cool on the outside, warm and deep towards the inner edge.
     let pasta = CGGradient(colorsSpace: space, colors: [
-        rgb(255, 251, 234), rgb(248, 224, 158), rgb(222, 168, 88), rgb(164, 108, 48)
-    ] as CFArray, locations: [0, 0.34, 0.74, 1])!
+        rgb(252, 232, 178), rgb(196, 140, 74)] as CFArray, locations: [0, 1])!
     c.drawRadialGradient(pasta, startCenter: centre, startRadius: r + w * 0.52,
                          endCenter: centre, endRadius: r - w * 0.52,
                          options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
     c.restoreGState()
 
-    // A soft sheen along the upper outside, the way light sits on dried pasta.
-    c.saveGState()
-    c.setLineCap(.round)
-    c.setLineWidth(w * 0.26)
-    c.setStrokeColor(rgb(255, 253, 242, 0.68))
-    let sheen = CGMutablePath()
-    sheen.addArc(center: centre, radius: r + w * 0.22,
-                 startAngle: .pi * 0.60, endAngle: .pi * 1.30, clockwise: false)
-    c.addPath(sheen); c.strokePath()
-    c.restoreGState()
-
-    // The bolt.
+    // The bolt.    // The bolt.
     c.saveGState()
     c.addPath(Mark.bolt(rect)); c.clip()
     let bolt = CGGradient(colorsSpace: space, colors: [
