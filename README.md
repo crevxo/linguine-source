@@ -4,7 +4,7 @@ A menu bar battery manager for Apple silicon Macs. Built as a replacement for
 AlDente, which puts most of its settings behind a paid licence.
 
 Lithium batteries wear out fastest when held at 100%. Linguine stops charging
-at a limit you choose — 80% is the usual pick — so a Mac that lives on its
+at a limit you choose -- 80% is the usual pick -- so a Mac that lives on its
 charger stops sitting full all day.
 
 ## Using it
@@ -12,15 +12,15 @@ charger stops sitting full all day.
 Click the menu bar icon and set the charge limit. That is the whole of the
 basic use. The rest is optional:
 
-- **Sailing mode** — once the limit is reached, let the battery drift down a
+- **Sailing mode** -- once the limit is reached, let the battery drift down a
   few percent before charging kicks in again, instead of trickling constantly.
-- **Heat protection** — pause charging when the battery runs hot.
-- **Pause charging on sleep** — don't top up while the lid is shut.
-- **Auto discharge** — if the battery is already above the limit, run it down
+- **Heat protection** -- pause charging when the battery runs hot.
+- **Pause charging on sleep** -- don't top up while the lid is shut.
+- **Auto discharge** -- if the battery is already above the limit, run it down
   to meet it rather than waiting.
-- **Keep limit after quit** — the limit stays applied even with the app closed.
+- **Keep limit after quit** -- the limit stays applied even with the app closed.
 
-The menu also shows live power flow — what is going in, what is coming out —
+The menu also shows live power flow -- what is going in, what is coming out --
 and keeps a history of charge over time.
 
 ## Schedules
@@ -34,7 +34,7 @@ weeks, or monthly.
 
 Changing the charge limit means writing to the Mac's power controller, which
 needs root. That work is done by a small helper (`helper/linguined`) installed
-as a launch daemon — it is the only part that ever needs your password, and
+as a launch daemon -- it is the only part that ever needs your password, and
 the app itself runs as you.
 
     ./build.sh          # produces dist/Linguine.app
