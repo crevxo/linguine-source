@@ -1,10 +1,8 @@
 import SwiftUI
 import AppKit
 
-/// Checks GitHub Releases for a newer build and, only on explicit request,
-/// downloads and installs it. The app is unsigned with no developer
-/// certificate and no Sparkle — so this never downloads or replaces anything
-/// on its own. It asks first, every time.
+/// Checks GitHub Releases for a newer build. Downloads and installation require
+/// an explicit user request.
 final class Updater: ObservableObject {
     static let shared = Updater()
     private init() {}
@@ -27,7 +25,7 @@ final class Updater: ObservableObject {
 
     // MARK: - checking
 
-    /// Fire-and-forget. Never blocks launch, never throws past its own edges.
+    /// Starts an asynchronous update check without blocking launch.
     func checkOnLaunch() {
         guard !checked else { return }
         checked = true
@@ -114,7 +112,7 @@ final class Updater: ObservableObject {
             } catch {
                 await MainActor.run {
                     self.updating = false
-                    self.errorMessage = "Update failed — try again later"
+                    self.errorMessage = "Update failed. Try again later."
                 }
             }
         }
@@ -202,8 +200,7 @@ final class Updater: ObservableObject {
     }
 }
 
-/// Announces itself before it acts, same as every other automatic thing in
-/// this app — it just asks about replacing itself instead of a battery switch.
+/// Presents an update before any download or replacement begins.
 struct UpdateBanner: View {
     @ObservedObject var updater = Updater.shared
 

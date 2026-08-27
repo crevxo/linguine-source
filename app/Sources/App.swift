@@ -1,6 +1,10 @@
 import SwiftUI
 import AppKit
 
+enum AppVersion {
+    static let current = (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "—"
+}
+
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ n: Notification) {
         // Only ever one Linguine. Two copies would fight over the same switch.

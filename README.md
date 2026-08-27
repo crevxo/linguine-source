@@ -2,14 +2,12 @@
 
 A menu bar battery manager for Apple silicon Macs.
 
-Lithium batteries wear out fastest when held at 100%. Linguine stops charging
-at a limit you choose -- 80% is the usual pick -- so a Mac that lives on its
-charger stops sitting full all day.
+Batteries age faster when they stay near full. Linguine stops charging at the
+limit you choose. Use a lower limit for a Mac that is usually plugged in.
 
 ## Using it
 
-Click the menu bar icon and set the charge limit. That is the whole of the
-basic use. The rest is optional:
+Click the menu bar icon and set the charge limit. Other features are optional:
 
 - **Sailing mode** -- once the limit is reached, let the battery drift down a
   few percent before charging kicks in again, instead of trickling constantly.
@@ -24,9 +22,8 @@ and keeps a history of charge over time.
 
 ## Schedules
 
-Timed actions, for the times a flat rule isn't enough: set the limit to a
-value, top up to 100% (the night before a trip), calibrate, discharge to the
-limit, or pause charging. Each repeats daily, on weekdays, weekly, every two
+Schedule a limit change, Top Up, calibration, discharge to the limit, or a
+charging pause. Each task can repeat daily, on weekdays, weekly, every two
 weeks, or monthly.
 
 ## Installing
