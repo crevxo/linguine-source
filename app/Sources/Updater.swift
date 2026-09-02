@@ -104,9 +104,8 @@ final class Updater: ObservableObject {
                 try Self.verify(newApp)
 
                 let target = URL(fileURLWithPath: Bundle.main.bundlePath)
-                let script = try Self.writeHelperScript(oldApp: target, newApp: newApp,
-                                                        pid: ProcessInfo.processInfo.processIdentifier)
-                try Self.spawn(script)
+                let script = try Self.writeHelperScript(pid: ProcessInfo.processInfo.processIdentifier)
+                try Self.spawn(script, oldApp: target, newApp: newApp)
 
                 await MainActor.run { NSApp.terminate(nil) }
             } catch {
@@ -171,19 +170,61 @@ final class Updater: ObservableObject {
         guard FileManager.default.isExecutableFile(atPath: binary) else { throw Fail.badBundle }
     }
 
-    private static func writeHelperScript(oldApp: URL, newApp: URL, pid: Int32) throws -> URL {
+    private static func writeHelperScript(pid: Int32) throws -> URL {
         let script = """
         #!/bin/bash
-        set -e
-        OLD="\(oldApp.path)"
-        NEW="\(newApp.path)"
+        set -eE
+        OLD="$1"
+        NEW="$2"
+
+        verify_app() {
+            local app="$1"
+            local plist="$app/Contents/Info.plist"
+            local executable
+            [ -f "$plist" ] || return 1
+            executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$plist" 2>/dev/null)
+            [ -n "$executable" ] || return 1
+            [ -x "$app/Contents/MacOS/$executable" ] || return 1
+            /usr/bin/codesign --verify --deep --strict "$app" >/dev/null 2>&1
+        }
+
         # Wait for the running app to actually exit before touching its bundle.
         while kill -0 \(pid) 2>/dev/null; do sleep 0.2; done
-        rm -rf "$OLD"
-        mv "$NEW" "$OLD"
-        xattr -cr "$OLD" 2>/dev/null || true
-        open "$OLD"
-        rm -f "$0"
+
+        PARENT=$(/usr/bin/dirname "$OLD")
+        WORK=$(/usr/bin/mktemp -d "$PARENT/.linguine-update.XXXXXX")
+        STAGED="$WORK/Linguine.app"
+        BACKUP="$WORK/Previous.app"
+
+        rollback() {
+            trap - ERR INT TERM
+            if [ -d "$BACKUP" ]; then
+                if [ -e "$OLD" ]; then
+                    /bin/mv "$OLD" "$WORK/Failed.app" 2>/dev/null || true
+                fi
+                /bin/mv "$BACKUP" "$OLD" 2>/dev/null || true
+            fi
+            /bin/rm -rf "$WORK"
+            /bin/rm -f "$0"
+            exit 1
+        }
+        trap rollback ERR INT TERM
+
+        # Finish and verify the copy before moving the current app.
+        /usr/bin/ditto "$NEW" "$STAGED"
+        verify_app "$STAGED"
+        [ -d "$OLD" ]
+
+        # Keep the previous app until the installed replacement also verifies.
+        /bin/mv "$OLD" "$BACKUP"
+        /bin/mv "$STAGED" "$OLD"
+        verify_app "$OLD"
+        /usr/bin/xattr -cr "$OLD" 2>/dev/null || true
+        /usr/bin/open "$OLD"
+
+        trap - ERR INT TERM
+        /bin/rm -rf "$WORK"
+        /bin/rm -f "$0"
         """
         let path = FileManager.default.temporaryDirectory
             .appendingPathComponent("linguine-relaunch-\(UUID().uuidString).sh")
@@ -192,10 +233,10 @@ final class Updater: ObservableObject {
         return path
     }
 
-    private static func spawn(_ script: URL) throws {
+    private static func spawn(_ script: URL, oldApp: URL, newApp: URL) throws {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/bin/bash")
-        p.arguments = [script.path]
+        p.arguments = [script.path, oldApp.path, newApp.path]
         try p.run()   // detaches; it outlives this process once we quit
     }
 }
