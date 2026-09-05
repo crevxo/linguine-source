@@ -37,6 +37,12 @@ final class Controller: ObservableObject {
     private var manualPause = false        { didSet { saveJobs() } }
     private var keepTopUp = false          { didSet { saveJobs() } }   // don't undo a top up you asked for
     private var restoringJobs = false
+    private var unpluggedSince: Date?
+
+    /// How long off the charger before an unfinished top up is treated as
+    /// stale. Long enough to move rooms, short enough that walking off with
+    /// the machine ends it.
+    private let topUpGrace: TimeInterval = 10 * 60
     private var heatHolding = false          // drives the resume hysteresis
 
     /// Heat protection resumes a few degrees below where it stopped, so it
@@ -243,9 +249,21 @@ final class Controller: ObservableObject {
         guard battery.isPluggedIn else {
             mode = .onBattery
             keepTopUp = false
+            if unpluggedSince == nil { unpluggedSince = Date() }
+
+            // A top up belongs to the charging session you asked for it in.
+            // Once you've been off the charger long enough to be genuinely
+            // using the machine, that intent is stale — left armed it would
+            // fire silently the next time you plug in.
+            if topUpActive, let since = unpluggedSince,
+               Date().timeIntervalSince(since) > topUpGrace {
+                topUpActive = false
+                statusNote = ""
+            }
             hold(false)
             return
         }
+        unpluggedSince = nil
 
         if topUpActive {
             if level >= 99.5 {

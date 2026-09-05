@@ -214,7 +214,11 @@ struct RootView: View {
         case .calibrating: return c.statusNote.isEmpty ? "Calibrating" : c.statusNote
         case .heatHold:
             return "Charging paused above \(Int(Temp.f(settings.heatThresholdC)))°F."
-        case .charging, .onBattery:
+        case .onBattery:
+            // Only appears while a top up is still armed on battery, and it
+            // clears itself within a few minutes.
+            return c.isToppingUp ? "Top up is still armed — it ends if you stay off the charger" : nil
+        case .charging:
             return nil
         }
     }
