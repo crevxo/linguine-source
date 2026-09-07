@@ -45,6 +45,7 @@ struct Explain: View {
                 .foregroundStyle(open ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.secondary))
         }
         .buttonStyle(.plain)
+        .accessibilityLabel("Learn more")
         .popover(isPresented: $open, arrowEdge: .bottom) {
             Text(text)
                 .font(.system(size: 13))
@@ -70,7 +71,7 @@ struct ConfirmPanel: View {
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 8) {
                 Pill(active: true, action: onConfirm) { Text(confirmLabel) }
-                Pill(action: onCancel) { Text("Never mind") }
+                Pill(action: onCancel) { Text("Cancel") }
             }
         }
         .padding(14)
@@ -89,7 +90,18 @@ struct RootView: View {
     @ObservedObject var updater = Updater.shared
 
     // One panel at a time.
-    enum Panel { case power, stats, schedule, settings }
+    enum Panel {
+        case power, stats, schedule, settings
+
+        var title: String {
+            switch self {
+            case .power: return "Power usage"
+            case .stats: return "Battery details"
+            case .schedule: return "Schedule"
+            case .settings: return "Settings"
+            }
+        }
+    }
     @State private var panel: Panel? = nil
 
     @State private var sliderValue = Double(Settings.shared.chargeLimit)
@@ -139,11 +151,10 @@ struct RootView: View {
             Text("limit").font(.ui).foregroundStyle(.secondary)
                 .fixedSize().layoutPriority(2)
             Explain(text: """
-                Batteries age faster when they stay near full. Set a lower \
-                ceiling for days when your Mac is usually plugged in.
+                Charging stops at this percentage. Set it to 100% for a full charge.
 
-                Linguine charges to this level, then stops. Set it to 100% \
-                when you do not want a limit.
+                A lower limit reduces time spent near full when you keep \
+                your Mac plugged in.
                 """)
             Spacer()
             HStack(spacing: 8) {
@@ -162,6 +173,8 @@ struct RootView: View {
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(.secondary)
+                .help("Quit Linguine")
+                .accessibilityLabel("Quit Linguine")
             }
             .fixedSize()
             .alignmentGuide(.firstTextBaseline) { d in d[.bottom] - 7 }
@@ -181,6 +194,9 @@ struct RootView: View {
                 }
         }
         .buttonStyle(.plain)
+        .help(p.title)
+        .accessibilityLabel(p.title)
+        .accessibilityValue(panel == p ? "Selected" : "")
     }
 
     // MARK: limit
@@ -199,6 +215,7 @@ struct RootView: View {
     }
 
     private var ruleLine: String? {
+        if let error = c.commandError { return error }
         if !c.daemonUp { return "Helper is offline. Linguine cannot control charging." }
         if !c.supported {
             return "This Mac’s charge controller is not supported."
@@ -206,7 +223,7 @@ struct RootView: View {
         switch c.mode {
         case .limiting:
             return settings.sailingEnabled
-                ? "Holding. Charges again below \(settings.chargeLimit - settings.sailingDelta)%."
+                ? "Charging paused until below \(settings.chargeLimit - settings.sailingDelta)%."
                 : "Holding at the limit."
         case .paused:      return "Charging is paused."
         case .discharging: return "Discharging to the limit."
@@ -217,7 +234,7 @@ struct RootView: View {
         case .onBattery:
             // Only appears while a top up is still armed on battery, and it
             // clears itself within a few minutes.
-            return c.isToppingUp ? "Top up is still armed — it ends if you stay off the charger" : nil
+            return c.isToppingUp ? "Top Up cancels after 10 minutes unplugged." : nil
         case .charging:
             return nil
         }
@@ -273,22 +290,24 @@ struct RootView: View {
         case .quit:
             ConfirmPanel(
                 title: "Quit Linguine?",
-                body_: "Linguine will stop managing charging. Your Mac can charge to 100% again.",
+                body_: settings.keepLimitAfterQuit
+                    ? "Charging will stay paused if it is paused now. Reopen Linguine to resume it. Discharge will stop."
+                    : "Charging returns to macOS. Your Mac can charge to 100% again.",
                 confirmLabel: "Quit",
                 onConfirm: { Controller.shared.stop(); NSApplication.shared.terminate(nil) },
                 onCancel: { confirming = nil })
         case .discharge:
             ConfirmPanel(
-                title: "Drain the battery on purpose?",
-                body_: "Runs on battery until it reaches \(settings.chargeLimit)%, while the charger stays connected. You can stop it at any time.",
-                confirmLabel: "Start draining",
+                title: "Discharge to \(settings.chargeLimit)%?",
+                body_: "Uses battery power while plugged in, then stops at your limit. Click Discharge again to cancel.",
+                confirmLabel: "Discharge",
                 onConfirm: { confirming = nil; c.toggleDischarge() },
                 onCancel: { confirming = nil })
         case .calibrate:
             ConfirmPanel(
-                title: "Calibrate takes a few hours and costs a charge cycle.",
-                body_: "Drains to 5%, then charges to 100%. This can correct an inaccurate percentage reading. It adds one charge cycle and does not restore capacity.",
-                confirmLabel: "Calibrate anyway",
+                title: "Calibrate the battery?",
+                body_: "Drains to 5%, then charges to 100%. Allow a few hours. This may correct an inaccurate percentage but uses roughly one charge cycle and does not restore capacity.",
+                confirmLabel: "Calibrate",
                 onConfirm: { confirming = nil; c.startCalibration() },
                 onCancel: { confirming = nil })
         }
@@ -320,19 +339,19 @@ struct RootView: View {
 
                 let total = max(f.adapterWatts, 0.1)
                 wattRow(String(format: "%.1f W", f.adapterWatts), nil,
-                        "Coming from your \(f.adapterRating)W charger", swatch: nil)
+                        "From \(f.adapterRating) W charger", swatch: nil)
                 wattRow(String(format: "%.1f W", max(0, f.batteryWatts)),
                         pct(max(0, f.batteryWatts) / total),
-                        f.batteryWatts > 0.2 ? "Filling the battery" : "Not charging",
+                        f.batteryWatts > 0.2 ? "To battery" : "Not charging",
                         swatch: Color.accentColor)
                 wattRow(String(format: "%.1f W", f.systemWatts), pct(f.systemWatts / total),
-                        "Running your mac", swatch: nil)
+                        "Used by Mac", swatch: nil)
             } else {
                 wattRow(String(format: "%.1f W", f.systemWatts), nil,
-                        "Coming out of the battery", swatch: Color.accentColor)
+                        "From battery", swatch: Color.accentColor)
                 if c.battery.timeToEmptyMinutes > 0 {
                     wattRow(timeString(c.battery.timeToEmptyMinutes), nil,
-                            "Left at this rate", swatch: nil)
+                            "Estimated time left", swatch: nil)
                 }
             }
         }
@@ -364,7 +383,7 @@ struct RootView: View {
     private var appList: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
-                Text("What's using it").font(.ui).foregroundStyle(.secondary)
+                Text("App power use").font(.ui).foregroundStyle(.secondary)
                 Explain(text: """
                     Linguine samples running apps for half a second, then \
                     estimates each app’s share of system power.
@@ -570,7 +589,7 @@ struct RootView: View {
 
     private var timeEstimate: String {
         let m = c.battery.isCharging ? c.battery.timeToFullMinutes : c.battery.timeToEmptyMinutes
-        guard m > 0 else { return "Still working it out" }
+        guard m > 0 else { return "Estimating…" }
         return timeString(m)
     }
 
@@ -603,17 +622,16 @@ struct RootView: View {
     private var settingsSection: some View {
         VStack(alignment: .leading, spacing: 16) {
             settingRow(
-                title: "Sailing mode",
-                live: "Charges again at \(settings.chargeLimit - settings.sailingDelta)%.",
+                title: "Recharge range",
+                live: settings.sailingEnabled
+                    ? "Recharge below \(settings.chargeLimit - settings.sailingDelta)%. Stop at \(settings.chargeLimit)%."
+                    : "Recharge whenever charge drops below your limit.",
                 explain: """
-                    Without sailing, Linguine recharges each small drop below \
-                    the limit.
+                    Lets the battery drop a few percentage points before \
+                    charging back to your limit. Also called sailing mode.
 
-                    Sailing waits for the charge to fall by the amount below, \
-                    then charges in one pass.
-
-                    A wider range keeps the average charge lower but leaves \
-                    less battery when you unplug.
+                    A wider range means fewer top-ups, but you may have less \
+                    charge when you unplug.
                     """,
                 isOn: Binding(get: { settings.sailingEnabled },
                               set: { settings.sailingEnabled = $0; c.tick() }))
@@ -621,21 +639,21 @@ struct RootView: View {
             if settings.sailingEnabled {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
-                        Text("Coast down first").font(.ui).foregroundStyle(.secondary)
+                        Text("Drop before recharging").font(.ui).foregroundStyle(.secondary)
                         Spacer()
                         Text("\(settings.sailingDelta)%").font(.ui.weight(.semibold)).monospacedDigit()
                     }
                     Slider(value: Binding(get: { Double(settings.sailingDelta) },
                                           set: { settings.sailingDelta = Int($0) }),
                            in: 1...20, step: 1)
-                    Text(driftAdvice).font(.ui).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
 
             settingRow(
                 title: "Heat protection",
-                live: "\(Int(Temp.f(c.battery.temperatureC)))°F now. Charging pauses at \(Int(Temp.f(settings.heatThresholdC)))°F.",
+                live: settings.heatProtection
+                    ? "Pause charging at \(Int(Temp.f(settings.heatThresholdC)))°F."
+                    : "Charging will not pause for heat.",
                 explain: """
                     Charging adds heat. This pauses charging above your selected \
                     temperature and resumes after the battery cools.
@@ -650,14 +668,15 @@ struct RootView: View {
             }
 
             settingRow(
-                title: "Measure the limit off the chip",
+                title: "Use hardware percentage",
                 live: settings.useHardwarePercent
-                    ? "The limit uses the battery’s hardware reading."
-                    : String(format: "macOS: %d%%. Battery chip: %.1f%%.",
-                             c.battery.percent, c.battery.rawPercent),
+                    ? "Limit follows the battery’s own reading."
+                    : "Limit follows the macOS percentage.",
                 explain: """
-                    macOS estimates battery percentage. The battery controller \
-                    reports a separate reading.
+                    Choose which reading controls when charging stops.
+
+                    macOS reports \(c.battery.percent)%. The battery reports \
+                    \(String(format: "%.1f", c.battery.rawPercent))%.
 
                     Enable this to use the controller’s reading for the limit. \
                     It does not change the percentage shown by macOS.
@@ -666,22 +685,27 @@ struct RootView: View {
                               set: { settings.useHardwarePercent = $0; c.tick() }))
 
             settingRow(
-                title: "Pause charging while asleep",
+                title: "Pause charging during sleep",
                 live: settings.pauseChargingOnSleep
-                    ? "Charging pauses before sleep. Top Up and calibration can continue."
+                    ? "Normal charging pauses before sleep."
                     : "Charging can continue while the Mac sleeps.",
                 explain: """
                     Linguine cannot check the charge while the Mac sleeps.
 
                     Enable this to pause normal charging before sleep. Top Up \
-                    and calibration continue because they are one-time jobs.
+                    and the charging phase of calibration can continue.
+
+                    Discharge and calibration draining pause during sleep \
+                    regardless of this setting, then resume after wake.
                     """,
                 isOn: Binding(get: { settings.pauseChargingOnSleep },
                               set: { settings.pauseChargingOnSleep = $0; c.tick() }))
 
             settingRow(
                 title: "Discharge automatically",
-                live: "When you plug in above \(settings.chargeLimit)%, Linguine discharges to \(settings.chargeLimit)%.",
+                live: settings.autoDischarge
+                    ? "Drain to \(settings.chargeLimit)% when plugged in above your limit."
+                    : "Extra charge stays until you use it.",
                 explain: """
                     If the Mac is connected above the limit, Linguine uses \
                     battery power until it reaches the limit. It leaves Top Up \
@@ -691,16 +715,16 @@ struct RootView: View {
                               set: { settings.autoDischarge = $0; c.tick() }))
 
             settingRow(
-                title: "Keep the limit after quitting",
+                title: "Keep charging paused on quit",
                 live: settings.keepLimitAfterQuit
-                    ? "Linguine keeps the limit active after you quit."
-                    : "Quitting returns charge control to macOS.",
+                    ? "Reopen Linguine to resume paused charging."
+                    : "Quitting lets macOS charge normally.",
                 explain: """
-                    The charge limit is stored in the power controller.
+                    If charging is paused when you quit, it stays paused \
+                    until you reopen Linguine. If charging is allowed, it \
+                    remains allowed; Linguine cannot check the limit while closed.
 
-                    When enabled, the current limit remains active after \
-                    Linguine quits. Reopen Linguine to change it. Forced \
-                    discharge always turns off when the app exits.
+                    Discharge stops whenever you quit.
                     """,
                 isOn: Binding(get: { settings.keepLimitAfterQuit },
                               set: { settings.keepLimitAfterQuit = $0 }))
@@ -718,8 +742,9 @@ struct RootView: View {
                             cycle. Use it only when the percentage is inaccurate.
                             """)
                     }
-                    Text("Corrects an inaccurate percentage reading. Adds one cycle.")
+                    Text("For an inaccurate battery percentage.")
                         .font(.ui).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer()
                 Pill(active: c.isCalibrating,
@@ -734,36 +759,20 @@ struct RootView: View {
         .toggleStyle(.switch)
     }
 
-    /// Keeps the lower charge boundary within a useful range.
-    private var recommendedDrift: Int {
-        max(5, min(10, settings.chargeLimit - 60))
-    }
-
-    private var driftAdvice: String {
-        let d = settings.sailingDelta
-        let floor = settings.chargeLimit - d
-        if d == recommendedDrift {
-            return "Keeps charge between \(floor)% and \(settings.chargeLimit)%."
-        }
-        if d < recommendedDrift {
-            return "Keeps charge between \(floor)% and \(settings.chargeLimit)%. A narrow range recharges more often."
-        }
-        return "Keeps charge between \(floor)% and \(settings.chargeLimit)%. A wider range leaves less charge when you unplug."
-    }
-
     private func settingRow(title: String, live: String, explain: String,
                             isOn: Binding<Bool>) -> some View {
         HStack(alignment: .top, spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     Text(title).font(.ui.weight(.medium))
+                        .fixedSize(horizontal: false, vertical: true)
                     Explain(text: explain)
                 }
                 Text(live).font(.ui).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 8)
-            Toggle("", isOn: isOn).labelsHidden()
+            Toggle(title, isOn: isOn).labelsHidden()
         }
     }
 }

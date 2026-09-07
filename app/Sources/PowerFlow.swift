@@ -1,7 +1,7 @@
 import Foundation
 
 /// Where the watts are actually going, read straight off the power chip.
-struct PowerFlow {
+struct PowerFlow: Equatable {
     var adapterWatts: Double = 0    // measured, not the charger's rating
     var batteryWatts: Double = 0    // positive = filling, negative = draining
     var systemWatts: Double = 0     // what the mac itself is burning
@@ -21,10 +21,9 @@ struct PowerFlow {
         f.batteryWatts = -battery               // flip so positive means filling
 
         if f.pluggedIn {
-            // Derived so the flow adds up; the gap versus the raw system
-            // reading is loss in the charging circuit, which belongs to the
-            // battery side of the split.
-            f.systemWatts = max(0, f.adapterWatts - max(0, f.batteryWatts))
+            // Charging power is subtracted; battery power is added when forced
+            // discharge is supplying the Mac alongside the adapter.
+            f.systemWatts = max(0, f.adapterWatts - f.batteryWatts)
         } else {
             // Only worth a round trip when there's no adapter to subtract from.
             let system = smcFloat("PSTR") ?? 0

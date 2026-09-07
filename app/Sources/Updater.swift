@@ -101,11 +101,11 @@ final class Updater: ObservableObject {
                 guard let newApp = Self.findApp(in: workDir) else {
                     throw Self.Fail.badBundle
                 }
-                try Self.verify(newApp)
+                try Self.verify(newApp, version: release.version)
 
                 let target = URL(fileURLWithPath: Bundle.main.bundlePath)
                 let script = try Self.writeHelperScript(pid: ProcessInfo.processInfo.processIdentifier)
-                try Self.spawn(script, oldApp: target, newApp: newApp)
+                try Self.spawn(script, oldApp: target, newApp: newApp, version: release.version)
 
                 await MainActor.run { NSApp.terminate(nil) }
             } catch {
@@ -159,15 +159,25 @@ final class Updater: ObservableObject {
         return nil
     }
 
-    private static func verify(_ app: URL) throws {
+    private static func verify(_ app: URL, version: String) throws {
         let plistURL = app.appendingPathComponent("Contents/Info.plist")
         guard let data = try? Data(contentsOf: plistURL),
               let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
-              let exec = plist["CFBundleExecutable"] as? String
+              plist["CFBundleIdentifier"] as? String == "com.linguine.app",
+              plist["CFBundlePackageType"] as? String == "APPL",
+              plist["CFBundleShortVersionString"] as? String == version,
+              let exec = plist["CFBundleExecutable"] as? String,
+              !exec.isEmpty, !exec.contains("/"), exec != ".", exec != ".."
         else { throw Fail.badBundle }
 
         let binary = app.appendingPathComponent("Contents/MacOS/\(exec)").path
         guard FileManager.default.isExecutableFile(atPath: binary) else { throw Fail.badBundle }
+        let check = Process()
+        check.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
+        check.arguments = ["--verify", "--deep", "--strict", app.path]
+        try check.run()
+        check.waitUntilExit()
+        guard check.terminationStatus == 0 else { throw Fail.badBundle }
     }
 
     private static func writeHelperScript(pid: Int32) throws -> URL {
@@ -176,12 +186,15 @@ final class Updater: ObservableObject {
         set -eE
         OLD="$1"
         NEW="$2"
+        VERSION="$3"
 
         verify_app() {
             local app="$1"
             local plist="$app/Contents/Info.plist"
             local executable
             [ -f "$plist" ] || return 1
+            [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$plist")" = "com.linguine.app" ] || return 1
+            [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plist")" = "$VERSION" ] || return 1
             executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$plist" 2>/dev/null)
             [ -n "$executable" ] || return 1
             [ -x "$app/Contents/MacOS/$executable" ] || return 1
@@ -200,11 +213,20 @@ final class Updater: ObservableObject {
             trap - ERR INT TERM
             if [ -d "$BACKUP" ]; then
                 if [ -e "$OLD" ]; then
-                    /bin/mv "$OLD" "$WORK/Failed.app" 2>/dev/null || true
+                    if ! /bin/mv "$OLD" "$WORK/Failed.app"; then
+                        echo "Update failed. Previous app preserved at $BACKUP" >&2
+                        /bin/rm -f "$0"
+                        exit 1
+                    fi
                 fi
-                /bin/mv "$BACKUP" "$OLD" 2>/dev/null || true
+                if /bin/mv "$BACKUP" "$OLD"; then
+                    /bin/rm -rf "$WORK"
+                else
+                    echo "Update failed. Previous app preserved at $BACKUP" >&2
+                fi
+            else
+                /bin/rm -rf "$WORK"
             fi
-            /bin/rm -rf "$WORK"
             /bin/rm -f "$0"
             exit 1
         }
@@ -233,10 +255,10 @@ final class Updater: ObservableObject {
         return path
     }
 
-    private static func spawn(_ script: URL, oldApp: URL, newApp: URL) throws {
+    private static func spawn(_ script: URL, oldApp: URL, newApp: URL, version: String) throws {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/bin/bash")
-        p.arguments = [script.path, oldApp.path, newApp.path]
+        p.arguments = [script.path, oldApp.path, newApp.path, version]
         try p.run()   // detaches; it outlives this process once we quit
     }
 }

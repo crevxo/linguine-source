@@ -24,6 +24,10 @@ final class Controller: ObservableObject {
     @Published var statusNote = ""
     @Published private(set) var gateClosed = false
     @Published private(set) var flow = PowerFlow()
+    @Published private var chargeError: String?
+    @Published private var dischargeError: String?
+    var commandError: String? { dischargeError ?? chargeError }
+    private var dischargeStopPending = false
 
     private var timer: Timer?
     private var signalSources: [DispatchSourceSignal] = []
@@ -142,12 +146,18 @@ final class Controller: ObservableObject {
     private func prepareForSleep() {
         battery = Battery.read()   // the cached snapshot can be five seconds old
         guard daemonUp else { log("sleeping — helper offline, did nothing"); return }
+        if dischargeActive || calibrationPhase == 1 || dischargeStopPending {
+            let stopped = setDischarge(false)
+            if battery.isPluggedIn { hold(true) }
+            log("sleeping — discharge \(stopped ? "paused" : "could not be paused")")
+            return
+        }
         guard s.pauseChargingOnSleep else {
             log("sleeping — battery \(battery.percent)%, pause-on-sleep is off, left charging alone")
             return
         }
-        guard !topUpActive, !isCalibrating, !dischargeActive else {
-            log("sleeping — battery \(battery.percent)%, a job you started is running, left it alone")
+        guard !topUpActive, calibrationPhase != 2 else {
+            log("sleeping — battery \(battery.percent)%, charging job left running")
             return
         }
         guard battery.isPluggedIn else {
@@ -155,8 +165,8 @@ final class Controller: ObservableObject {
             return
         }
         let was = gateClosed
-        hold(true)
-        log("sleeping — battery \(battery.percent)%, gate was \(was ? "closed" : "open"), now closed")
+        let closed = hold(true)
+        log("sleeping — battery \(battery.percent)%, gate was \(was ? "closed" : "open"), now \(closed ? "closed" : "unchanged")")
     }
 
     /// Written to ~/Library/Logs/Linguine-sleep.log, since nothing can watch
@@ -184,11 +194,12 @@ final class Controller: ObservableObject {
         // main thread, so this tick sits it out.
         if PowerMonitor.shared.sampling { return }
 
-        battery = Battery.read()
+        let snapshot = Battery.read()
+        if battery != snapshot { battery = snapshot }
         if let held = SMC.chargingHeld() {
-            daemonUp = true
-            supported = true
-            gateClosed = held
+            if !daemonUp { daemonUp = true }
+            if !supported { supported = true }
+            if gateClosed != held { gateClosed = held }
         } else if Daemon.isReachable {
             // The helper answered, so the read failed for the other reason:
             // we don't know this chip's keys. Re-probe in case it just started.
@@ -199,31 +210,39 @@ final class Controller: ObservableObject {
             daemonUp = false
         }
         if daemonUp {
-            flow = PowerFlow.read(adapterRating: battery.adapterWatts,
-                                  pluggedIn: battery.isPluggedIn)
+            let measured = PowerFlow.read(adapterRating: battery.adapterWatts,
+                                          pluggedIn: battery.isPluggedIn)
+            if flow != measured { flow = measured }
             History.shared.record(level: battery.rawPercent,
                                   tempF: Temp.f(battery.temperatureC))
         }
         guard daemonUp, supported else { mode = .onBattery; return }
+
+        // Retry an unconfirmed stop before allowing another charging job.
+        if dischargeStopPending, !setDischarge(false) { return }
 
         runDueTasks()
 
         // Plugged in above the limit with nothing else going on: get back down.
         if s.autoDischarge, battery.isPluggedIn, !dischargeActive, !topUpActive,
            !isCalibrating, !manualPause, !keepTopUp, level > Double(s.chargeLimit) + 0.5 {
-            dischargeActive = true
-            setDischarge(true)
-            statusNote = "Draining to \(s.chargeLimit)%"
+            if setDischarge(true) {
+                dischargeActive = true
+                statusNote = "Draining to \(s.chargeLimit)%"
+            }
         }
 
         // Manual discharge overrides everything.
         if dischargeActive {
-            if !SMC.isDischargeEngaged { setDischarge(true) }
+            if !SMC.isDischargeEngaged, !setDischarge(true) {
+                dischargeActive = false
+                statusNote = ""
+            }
             // Discharge exists to get you back down to your limit. No separate target.
-            if level <= Double(s.chargeLimit) {
+            if dischargeActive, level <= Double(s.chargeLimit) {
                 setDischarge(false); dischargeActive = false
                 statusNote = ""
-            } else {
+            } else if dischargeActive {
                 mode = .discharging; return
             }
         }
@@ -236,8 +255,8 @@ final class Controller: ObservableObject {
             let cooled = battery.temperatureC <= s.heatThresholdC - heatResumeMarginC
             if hot || (heatHolding && !cooled) {
                 heatHolding = true
-                mode = .heatHold
-                hold(true); return
+                mode = hold(true) ? .heatHold : .charging
+                return
             }
         }
         heatHolding = false
@@ -273,25 +292,23 @@ final class Controller: ObservableObject {
                 keepTopUp = true
                 statusNote = ""
             } else {
-                mode = .toppingUp
-                hold(false); return
+                mode = hold(false) ? .toppingUp : .limiting
+                return
             }
         }
 
         if manualPause {
-            mode = .paused
-            hold(true); return
+            mode = hold(true) ? .paused : .charging
+            return
         }
 
         let ceiling = Double(s.chargeLimit)
         let floor = s.sailingEnabled ? ceiling - Double(s.sailingDelta) : ceiling
 
         if level >= ceiling {
-            mode = .limiting
-            hold(true)
+            mode = hold(true) ? .limiting : .charging
         } else if level < floor {
-            mode = .charging
-            hold(false)
+            mode = hold(false) ? .charging : .limiting
         } else {
             // Inside the sailing band: keep doing whatever we were doing,
             // so it drifts down instead of trickling at the ceiling.
@@ -301,27 +318,56 @@ final class Controller: ObservableObject {
 
     /// Compares against the state read at the top of this tick instead of
     /// asking the helper again.
-    private func hold(_ on: Bool) {
-        guard gateClosed != on else { return }
-        if SMC.holdCharging(on) { gateClosed = on }
+    @discardableResult
+    private func hold(_ on: Bool) -> Bool {
+        guard gateClosed != on else { chargeError = nil; return true }
+        guard SMC.holdCharging(on) else {
+            chargeError = on ? "Could not pause charging. Retrying…" : "Could not resume charging. Retrying…"
+            return false
+        }
+        chargeError = nil
+        gateClosed = on
+        return true
     }
 
-    private func setDischarge(_ on: Bool) {
-        SMC.forceDischarge(on)
+    @discardableResult
+    private func setDischarge(_ on: Bool) -> Bool {
+        if on, dischargeStopPending, !setDischarge(false) { return false }
+        let changed = SMC.forceDischarge(on)
+        if !changed {
+            if !on { dischargeStopPending = true }
+            dischargeError = on ? "Could not start discharge. Try again." : "Could not stop discharge. Retrying…"
+            return false
+        }
+        dischargeError = nil
+        dischargeStopPending = false
         if !on { hold(false) }
+        return changed
     }
 
     // MARK: - user actions
 
     func toggleDischarge() {
-        keepTopUp = false
-        dischargeActive.toggle()
-        setDischarge(dischargeActive)
+        if dischargeActive {
+            dischargeActive = false
+            setDischarge(false)
+        } else {
+            topUpActive = false
+            calibrationPhase = 0
+            manualPause = false
+            keepTopUp = false
+            dischargeActive = setDischarge(true)
+        }
         statusNote = dischargeActive ? "Draining to \(s.chargeLimit)%" : ""
         tick()
     }
 
     func topUp() {
+        dischargeActive = false
+        calibrationPhase = 0
+        manualPause = false
+        keepTopUp = false
+        setDischarge(false)
         topUpActive = true
         statusNote = "Topping up to 100%"
         tick()
@@ -338,6 +384,13 @@ final class Controller: ObservableObject {
     }
 
     func pauseCharging(_ on: Bool) {
+        if on {
+            topUpActive = false
+            dischargeActive = false
+            calibrationPhase = 0
+            keepTopUp = false
+            setDischarge(false)
+        }
         manualPause = on
         if !on { statusNote = "" }
         tick()
@@ -354,21 +407,40 @@ final class Controller: ObservableObject {
                 s.chargeLimit = task.limitValue
                 store.record("Set limit to \(task.limitValue)%")
             case .topUp:
+                dischargeActive = false
+                calibrationPhase = 0
+                manualPause = false
+                keepTopUp = false
+                setDischarge(false)
                 topUpActive = true
                 statusNote = "Topping up to 100%"
                 store.record("Started top up")
             case .calibrate:
+                topUpActive = false
+                dischargeActive = false
+                manualPause = false
+                keepTopUp = false
+                setDischarge(false)
                 calibrationPhase = 1
                 statusNote = "Calibrating — draining to 5%"
                 store.record("Started calibration")
             case .discharge:
                 if !dischargeActive {
-                    dischargeActive = true
-                    setDischarge(true)
-                    statusNote = "Draining to \(s.chargeLimit)%"
+                    topUpActive = false
+                    calibrationPhase = 0
+                    manualPause = false
+                    keepTopUp = false
+                    dischargeActive = setDischarge(true)
+                    if dischargeActive { statusNote = "Draining to \(s.chargeLimit)%" }
                 }
+                guard dischargeActive else { continue }
                 store.record("Started discharge")
             case .pause:
+                topUpActive = false
+                dischargeActive = false
+                calibrationPhase = 0
+                keepTopUp = false
+                setDischarge(false)
                 manualPause = true
                 store.record("Paused charging")
             }
@@ -377,6 +449,11 @@ final class Controller: ObservableObject {
     }
 
     func startCalibration() {
+        topUpActive = false
+        dischargeActive = false
+        manualPause = false
+        keepTopUp = false
+        setDischarge(false)
         calibrationPhase = 1
         statusNote = "Calibrating — draining to 5%"
         tick()
@@ -393,8 +470,7 @@ final class Controller: ObservableObject {
                 setDischarge(true)
             }
         } else if calibrationPhase == 2 {
-            mode = .calibrating
-            hold(false)
+            mode = hold(false) ? .calibrating : .limiting
             if level >= 99.5 {
                 calibrationPhase = 0
                 statusNote = "Calibration complete"

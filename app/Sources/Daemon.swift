@@ -4,13 +4,16 @@ import Foundation
 enum Daemon {
     static let path = "/var/run/linguine.sock"
 
-    enum Err: Error { case noSocket, refused(String) }
+    enum Err: Error { case noSocket, transport, refused(String) }
 
     @discardableResult
     static func send(_ command: String, timeout: Int32 = 3) throws -> String {
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
         guard fd >= 0 else { throw Err.noSocket }
         defer { close(fd) }
+        var noSignal: Int32 = 1
+        guard setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSignal,
+                         socklen_t(MemoryLayout<Int32>.size)) == 0 else { throw Err.transport }
 
         var addr = sockaddr_un()
         addr.sun_family = sa_family_t(AF_UNIX)
@@ -28,17 +31,33 @@ enum Daemon {
         setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
         setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
 
-        _ = (command + "\n").withCString { write(fd, $0, strlen($0)) }
+        let request = Data((command + "\n").utf8)
+        let sent = request.withUnsafeBytes { raw -> Int in
+            guard let base = raw.baseAddress else { return 0 }
+            var total = 0
+            while total < raw.count {
+                let n = write(fd, base.advanced(by: total), raw.count - total)
+                if n < 0, errno == EINTR { continue }
+                if n <= 0 { return -1 }
+                total += n
+            }
+            return total
+        }
+        guard sent == request.count else { throw Err.transport }
 
         var out = Data()
         var buf = [UInt8](repeating: 0, count: 8192)
         while true {
             let n = read(fd, &buf, buf.count)
-            if n <= 0 { break }
+            if n < 0, errno == EINTR { continue }
+            if n == 0 { break }
+            if n < 0 { throw Err.transport }
             out.append(contentsOf: buf[0..<n])
         }
         let s = String(data: out, encoding: .utf8) ?? ""
+        guard !s.isEmpty else { throw Err.transport }
         if s.hasPrefix("err") { throw Err.refused(s.trimmingCharacters(in: .whitespacesAndNewlines)) }
+        guard s.hasPrefix("ok") else { throw Err.transport }
         return s
     }
 
@@ -46,19 +65,21 @@ enum Daemon {
     static func readKey(_ key: String) -> [UInt8]? {
         guard let r = try? send("read \(key)") else { return nil }
         let parts = r.split(separator: " ").map(String.init)
-        guard parts.count >= 4 else { return nil }
+        guard parts.count == 4, let expected = Int(parts[2]), (1...32).contains(expected) else { return nil }
         let hex = parts[3].trimmingCharacters(in: .whitespacesAndNewlines)
+        guard hex.count == expected * 2 else { return nil }
         var bytes: [UInt8] = []
         var i = hex.startIndex
         while i < hex.endIndex, let j = hex.index(i, offsetBy: 2, limitedBy: hex.endIndex) {
-            bytes.append(UInt8(hex[i..<j], radix: 16) ?? 0)
+            guard let byte = UInt8(hex[i..<j], radix: 16) else { return nil }
+            bytes.append(byte)
             i = j
         }
         return bytes
     }
 
     static func writeKey(_ key: String, hex: String) -> Bool {
-        (try? send("write \(key) \(hex)")) != nil
+        (try? send("write \(key) \(hex)")) == "ok\n"
     }
 
     /// Used only to tell "helper is down" apart from "this chip is unfamiliar".

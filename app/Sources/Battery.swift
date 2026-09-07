@@ -1,7 +1,7 @@
 import Foundation
 import IOKit
 
-struct BatterySnapshot {
+struct BatterySnapshot: Equatable {
     var percent = 0              // what macOS shows
     var rawPercent = 0.0         // true hardware charge
     var isCharging = false

@@ -11,10 +11,48 @@ echo "Installing Linguine for $USER_NAME"
 
 # 1. the app
 if [ -d "$SRC/Linguine.app" ]; then
-  rm -rf /Applications/Linguine.app
-  cp -R "$SRC/Linguine.app" /Applications/
-  chown -R "$USER_NAME" /Applications/Linguine.app
   APP=/Applications/Linguine.app
+  WORK=$(/usr/bin/mktemp -d /Applications/.linguine-install.XXXXXX)
+  STAGED="$WORK/Linguine.app"
+  BACKUP="$WORK/Previous.app"
+
+  verify_app() {
+    PLIST="$1/Contents/Info.plist"
+    [ -f "$PLIST" ] || return 1
+    EXECUTABLE=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$PLIST" 2>/dev/null)
+    [ -n "$EXECUTABLE" ] || return 1
+    [ -x "$1/Contents/MacOS/$EXECUTABLE" ] || return 1
+    /usr/bin/codesign --verify --deep --strict "$1" >/dev/null 2>&1
+  }
+
+  rollback_install() {
+    trap - ERR INT TERM
+    if [ -d "$BACKUP" ]; then
+      if [ -e "$APP" ] && ! /bin/mv "$APP" "$WORK/Failed.app"; then
+        echo "Install failed. Previous app preserved at $BACKUP" >&2
+        exit 1
+      fi
+      if /bin/mv "$BACKUP" "$APP"; then
+        /bin/rm -rf "$WORK"
+      else
+        echo "Install failed. Previous app preserved at $BACKUP" >&2
+      fi
+    else
+      /bin/rm -rf "$WORK"
+    fi
+    exit 1
+  }
+  trap rollback_install ERR INT TERM
+
+  /usr/bin/ditto "$SRC/Linguine.app" "$STAGED"
+  verify_app "$STAGED"
+  chown -R "$USER_NAME" "$STAGED"
+  if [ -d "$APP" ]; then /bin/mv "$APP" "$BACKUP"; fi
+  /bin/mv "$STAGED" "$APP"
+  verify_app "$APP"
+
+  trap - ERR INT TERM
+  /bin/rm -rf "$WORK"
 else
   APP="$USER_HOME/Applications/Linguine.app"
   [ -d "$APP" ] || { echo "Can't find Linguine.app next to this script."; exit 1; }

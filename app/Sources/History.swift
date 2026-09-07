@@ -9,14 +9,15 @@ struct Sample {
 /// A rolling hour of readings, so the graphs have something to draw.
 final class History: ObservableObject {
     static let shared = History()
-    @Published private(set) var samples: [Sample] = []
+    private(set) var samples: [Sample] = []
     private let cap = 720   // 5s apart -> one hour
 
-    private init() {}
+    private init() { samples.reserveCapacity(cap) }
 
     func record(level: Double, tempF: Double) {
+        objectWillChange.send()
+        if samples.count == cap { samples.removeFirst() }
         samples.append(Sample(at: Date(), level: level, tempF: tempF))
-        if samples.count > cap { samples.removeFirst(samples.count - cap) }
     }
 
     var span: String {

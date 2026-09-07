@@ -51,8 +51,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 @main
 struct LinguineApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var delegate
-    @ObservedObject var c = Controller.shared
-    @ObservedObject var settings = Settings.shared
 
     var body: some Scene {
         MenuBarExtra {

@@ -19,38 +19,49 @@ final class Settings: ObservableObject {
     }
     private init() { reg() }
 
-    private func bump() { DispatchQueue.main.async { self.objectWillChange.send() } }
+    private var notificationPending = false
+
+    private func store<T: Equatable>(_ value: T, current: T, key: String) {
+        guard value != current else { return }
+        d.set(value, forKey: key)
+        guard !notificationPending else { return }
+        notificationPending = true
+        DispatchQueue.main.async {
+            self.notificationPending = false
+            self.objectWillChange.send()
+        }
+    }
 
     var chargeLimit: Int {
         get { d.integer(forKey: "chargeLimit") }
-        set { d.set(min(100, max(20, newValue)), forKey: "chargeLimit"); bump() }
+        set { store(min(100, max(20, newValue)), current: chargeLimit, key: "chargeLimit") }
     }
     /// Sailing mode: let the battery drift down before topping back up, instead of
     /// trickling at the ceiling. Fewer micro-cycles.
     var sailingEnabled: Bool {
-        get { d.bool(forKey: "sailingEnabled") } set { d.set(newValue, forKey: "sailingEnabled"); bump() }
+        get { d.bool(forKey: "sailingEnabled") } set { store(newValue, current: sailingEnabled, key: "sailingEnabled") }
     }
     var sailingDelta: Int {
-        get { d.integer(forKey: "sailingDelta") } set { d.set(min(20, max(1, newValue)), forKey: "sailingDelta"); bump() }
+        get { d.integer(forKey: "sailingDelta") } set { store(min(20, max(1, newValue)), current: sailingDelta, key: "sailingDelta") }
     }
     var heatProtection: Bool {
-        get { d.bool(forKey: "heatProtection") } set { d.set(newValue, forKey: "heatProtection"); bump() }
+        get { d.bool(forKey: "heatProtection") } set { store(newValue, current: heatProtection, key: "heatProtection") }
     }
     var heatThresholdC: Double {
-        get { d.double(forKey: "heatThresholdC") } set { d.set(newValue, forKey: "heatThresholdC"); bump() }
+        get { d.double(forKey: "heatThresholdC") } set { store(newValue, current: heatThresholdC, key: "heatThresholdC") }
     }
     /// Shut the gate before the mac sleeps, since nothing can watch the level
     /// while it's asleep.
     var pauseChargingOnSleep: Bool {
-        get { d.bool(forKey: "pauseChargingOnSleep") } set { d.set(newValue, forKey: "pauseChargingOnSleep"); bump() }
+        get { d.bool(forKey: "pauseChargingOnSleep") } set { store(newValue, current: pauseChargingOnSleep, key: "pauseChargingOnSleep") }
     }
     var autoDischarge: Bool {
-        get { d.bool(forKey: "autoDischarge") } set { d.set(newValue, forKey: "autoDischarge"); bump() }
+        get { d.bool(forKey: "autoDischarge") } set { store(newValue, current: autoDischarge, key: "autoDischarge") }
     }
     var keepLimitAfterQuit: Bool {
-        get { d.bool(forKey: "keepLimitAfterQuit") } set { d.set(newValue, forKey: "keepLimitAfterQuit"); bump() }
+        get { d.bool(forKey: "keepLimitAfterQuit") } set { store(newValue, current: keepLimitAfterQuit, key: "keepLimitAfterQuit") }
     }
     var useHardwarePercent: Bool {
-        get { d.bool(forKey: "useHardwarePercent") } set { d.set(newValue, forKey: "useHardwarePercent"); bump() }
+        get { d.bool(forKey: "useHardwarePercent") } set { store(newValue, current: useHardwarePercent, key: "useHardwarePercent") }
     }
 }
