@@ -35,9 +35,25 @@ final class Controller: ObservableObject {
 
     // One-shot jobs. These persist, so a crash, a logout or an update doesn't
     // silently abandon something you started — an overnight top up especially.
-    private var topUpActive = false        { didSet { saveJobs() } }
+    private var topUpActive = false        {
+        didSet {
+            saveJobs()
+            guard !restoringJobs, oldValue != topUpActive else { return }
+            Notifier.send(topUpActive ? "Top up started" : "Top up finished",
+                          topUpActive ? "Charging to 100%. Back to your \(s.chargeLimit)% limit after."
+                                      : "Back to your \(s.chargeLimit)% limit.")
+        }
+    }
     private var calibrationPhase: Int = 0  { didSet { saveJobs() } }   // 0 off, 1 draining, 2 recharging
-    private var dischargeActive = false    { didSet { saveJobs() } }
+    private var dischargeActive = false    {
+        didSet {
+            saveJobs()
+            guard !restoringJobs, oldValue != dischargeActive else { return }
+            Notifier.send(dischargeActive ? "Discharge started" : "Discharge finished",
+                          dischargeActive ? "Draining to your \(s.chargeLimit)% limit."
+                                          : "Holding at \(s.chargeLimit)%.")
+        }
+    }
     private var manualPause = false        { didSet { saveJobs() } }
     private var keepTopUp = false          { didSet { saveJobs() } }   // don't undo a top up you asked for
     private var restoringJobs = false
