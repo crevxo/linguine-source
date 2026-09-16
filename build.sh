@@ -5,8 +5,8 @@ set -e
 cd "$(dirname "$0")"
 
 APP="dist/Linguine.app"
-VERSION="1.6"
-BUILD="7"
+VERSION="1.7"
+BUILD="8"
 echo "==> compiling"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
@@ -19,6 +19,34 @@ swiftc -parse-as-library -O -wmo \
     app/Sources/*.swift \
     -o "$APP/Contents/MacOS/Linguine"
 strip -x "$APP/Contents/MacOS/Linguine"
+
+# Notification helper. Its own bundle and identifier, so macOS keeps a
+# separate notification record for it; see app/Sources/Notifier.swift.
+HELPER="$APP/Contents/Helpers/LinguineNotifier.app"
+mkdir -p "$HELPER/Contents/MacOS" "$HELPER/Contents/Resources"
+swiftc -O -target arm64-apple-macos13.0 -framework AppKit \
+    app/NotifierHelper/main.swift \
+    -o "$HELPER/Contents/MacOS/LinguineNotifier"
+strip -x "$HELPER/Contents/MacOS/LinguineNotifier"
+cp icon/Linguine.icns "$HELPER/Contents/Resources/Linguine.icns"
+cat > "$HELPER/Contents/Info.plist" <<HPLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key><string>Linguine</string>
+    <key>CFBundleDisplayName</key><string>Linguine</string>
+    <key>CFBundleExecutable</key><string>LinguineNotifier</string>
+    <key>CFBundleIdentifier</key><string>com.linguine.app.notifier</string>
+    <key>CFBundleIconFile</key><string>Linguine</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleShortVersionString</key><string>${VERSION}</string>
+    <key>CFBundleVersion</key><string>${BUILD}</string>
+    <key>LSMinimumSystemVersion</key><string>13.0</string>
+    <key>LSUIElement</key><true/>
+</dict>
+</plist>
+HPLIST
 
 echo "==> resources"
 cp icon/Linguine.icns "$APP/Contents/Resources/Linguine.icns"

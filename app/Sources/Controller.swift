@@ -39,7 +39,7 @@ final class Controller: ObservableObject {
         didSet {
             saveJobs()
             guard !restoringJobs, oldValue != topUpActive else { return }
-            Notifier.send(topUpActive ? "Top up started" : "Top up finished",
+            Notifier.post(topUpActive ? "Top up started" : "Top up finished",
                           topUpActive ? "Charging to 100%. Back to your \(s.chargeLimit)% limit after."
                                       : "Back to your \(s.chargeLimit)% limit.")
         }
@@ -49,7 +49,7 @@ final class Controller: ObservableObject {
         didSet {
             saveJobs()
             guard !restoringJobs, oldValue != dischargeActive else { return }
-            Notifier.send(dischargeActive ? "Discharge started" : "Discharge finished",
+            Notifier.post(dischargeActive ? "Discharge started" : "Discharge finished",
                           dischargeActive ? "Draining to your \(s.chargeLimit)% limit."
                                           : "Holding at \(s.chargeLimit)%.")
         }
