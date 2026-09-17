@@ -93,6 +93,10 @@ enum SMC {
     enum Generation: String {
         case modern       // CHTE / CHIE — M3 and later, Sequoia/Tahoe
         case legacy       // CH0B, CH0C / CH0I — M1 and M2
+        /// macOS 27 firmware: the keys that paused charging are locked behind a
+        /// private entitlement. Only CHIE, which takes the charger out of the
+        /// circuit, still answers. The limit itself goes through AppleLimit.
+        case chargerOnly
         case unsupported
     }
 
@@ -104,6 +108,8 @@ enum SMC {
             generation = .modern
         } else if Daemon.readKey("CH0B") != nil {
             generation = .legacy
+        } else if Daemon.readKey("CHIE") != nil {
+            generation = .chargerOnly
         } else {
             generation = .unsupported
         }
@@ -120,6 +126,9 @@ enum SMC {
         case .legacy:
             guard let b = Daemon.readKey("CH0B")?.first else { return nil }
             return b != 0
+        case .chargerOnly:
+            // Nothing to hold; reading CHIE still proves the helper answers.
+            return Daemon.readKey("CHIE") == nil ? nil : false
         case .unsupported:
             return nil
         }
@@ -135,14 +144,14 @@ enum SMC {
             let a = Daemon.writeKey("CH0B", hex: on ? "02" : "00")
             let b = Daemon.writeKey("CH0C", hex: on ? "02" : "00")
             return a && b
-        case .unsupported:
+        case .chargerOnly, .unsupported:
             return false
         }
     }
 
     static var isDischargeEngaged: Bool {
         switch generation {
-        case .modern:      return (Daemon.readKey("CHIE")?.first ?? 0) != 0
+        case .modern, .chargerOnly: return (Daemon.readKey("CHIE")?.first ?? 0) != 0
         case .legacy:      return (Daemon.readKey("CH0I")?.first ?? 0) != 0
         case .unsupported: return false
         }
@@ -151,7 +160,7 @@ enum SMC {
     @discardableResult
     static func forceDischarge(_ on: Bool) -> Bool {
         switch generation {
-        case .modern:      return Daemon.writeKey("CHIE", hex: on ? "08" : "00")
+        case .modern, .chargerOnly: return Daemon.writeKey("CHIE", hex: on ? "08" : "00")
         case .legacy:      return Daemon.writeKey("CH0I", hex: on ? "01" : "00")
         case .unsupported: return false
         }

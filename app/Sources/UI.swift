@@ -150,7 +150,13 @@ struct RootView: View {
                 .fixedSize().layoutPriority(2)
             Text("limit").font(.ui).foregroundStyle(.secondary)
                 .fixedSize().layoutPriority(2)
-            Explain(text: """
+            Explain(text: c.usesAppleLimit ? """
+                Charging stops at this percentage. Set it to 100% for a full charge.
+
+                On macOS 27, Linguine uses the charge limit built into macOS, \
+                which only offers 80, 85, 90, 95 and 100%. macOS keeps \
+                enforcing it while your Mac sleeps and after Linguine quits.
+                """ : """
                 Charging stops at this percentage. Set it to 100% for a full charge.
 
                 A lower limit reduces time spent near full when you keep \
@@ -203,7 +209,8 @@ struct RootView: View {
 
     private var limitControl: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Slider(value: $sliderValue, in: 20...100, step: 1) { editing in
+            Slider(value: $sliderValue, in: c.usesAppleLimit ? 80...100 : 20...100,
+                   step: c.usesAppleLimit ? 5 : 1) { editing in
                 if !editing { settings.chargeLimit = Int(sliderValue); c.tick() }
             }
             // Only says something when it isn't obvious from the menu bar.
@@ -222,14 +229,17 @@ struct RootView: View {
         }
         switch c.mode {
         case .limiting:
+            if c.usesAppleLimit { return "Holding at the limit." }
             return settings.sailingEnabled
                 ? "Charging paused until below \(settings.chargeLimit - settings.sailingDelta)%."
                 : "Holding at the limit."
-        case .paused:      return "Charging is paused."
+        case .paused:
+            return c.usesAppleLimit ? "Charging is paused. Running on battery." : "Charging is paused."
         case .discharging: return "Discharging to the limit."
         case .toppingUp:   return "Charging to 100%."
         case .calibrating: return c.statusNote.isEmpty ? "Calibrating" : c.statusNote
         case .heatHold:
+            if c.usesAppleLimit { return "Too warm to charge. Running on battery until it cools." }
             return "Charging paused above \(Int(Temp.f(settings.heatThresholdC)))°F."
         case .onBattery:
             // Only appears while a top up is still armed on battery, and it
@@ -290,7 +300,11 @@ struct RootView: View {
         case .quit:
             ConfirmPanel(
                 title: "Quit Linguine?",
-                body_: settings.keepLimitAfterQuit
+                body_: c.usesAppleLimit
+                    ? (settings.keepLimitAfterQuit
+                        ? "macOS will keep your limit. Discharge will stop."
+                        : "Your Mac can charge to 100% again. Discharge will stop.")
+                    : settings.keepLimitAfterQuit
                     ? "Charging will stay paused if it is paused now. Reopen Linguine to resume it. Discharge will stop."
                     : "Charging returns to macOS. Your Mac can charge to 100% again.",
                 confirmLabel: "Quit",
@@ -556,7 +570,8 @@ struct RootView: View {
                 statRow("Charging", c.gateClosed ? "Blocked by Linguine" : "Allowed", nil)
                 if c.isDischarging { statRow("Adapter", "bypassed", nil) }
                 statRow("Helper", c.daemonUp ? "Running" : "Offline", nil)
-                statRow("Chip support", c.supported ? SMC.generation.rawValue.capitalized + " keys" : "Not recognised", nil)
+                statRow("Chip support", !c.supported ? "Not recognised"
+                        : c.usesAppleLimit ? "macOS charge limit" : SMC.generation.rawValue.capitalized + " keys", nil)
             }
 
             statGroup("Charger", explain: nil) {
@@ -621,6 +636,7 @@ struct RootView: View {
 
     private var settingsSection: some View {
         VStack(alignment: .leading, spacing: 16) {
+            if !c.usesAppleLimit {
             settingRow(
                 title: "Recharge range",
                 live: settings.sailingEnabled
@@ -649,12 +665,21 @@ struct RootView: View {
                 }
             }
 
+            }
+
             settingRow(
                 title: "Heat protection",
                 live: settings.heatProtection
                     ? "Pause charging at \(Int(Temp.f(settings.heatThresholdC)))°F."
                     : "Charging will not pause for heat.",
-                explain: """
+                explain: c.usesAppleLimit ? """
+                    Charging adds heat. Above your selected temperature, \
+                    Linguine stops charging and resumes once the battery cools.
+
+                    On macOS 27 the only way to stop charging is to disconnect \
+                    the charger in software, so your Mac runs on battery until \
+                    it cools. You get a notification when that starts and ends.
+                    """ : """
                     Charging adds heat. This pauses charging above your selected \
                     temperature and resumes after the battery cools.
                     """,
@@ -684,6 +709,7 @@ struct RootView: View {
                 isOn: Binding(get: { settings.useHardwarePercent },
                               set: { settings.useHardwarePercent = $0; c.tick() }))
 
+            if !c.usesAppleLimit {
             settingRow(
                 title: "Pause charging during sleep",
                 live: settings.pauseChargingOnSleep
@@ -701,6 +727,8 @@ struct RootView: View {
                 isOn: Binding(get: { settings.pauseChargingOnSleep },
                               set: { settings.pauseChargingOnSleep = $0; c.tick() }))
 
+            }
+
             settingRow(
                 title: "Discharge automatically",
                 live: settings.autoDischarge
@@ -715,11 +743,21 @@ struct RootView: View {
                               set: { settings.autoDischarge = $0; c.tick() }))
 
             settingRow(
-                title: "Keep charging paused on quit",
-                live: settings.keepLimitAfterQuit
-                    ? "Reopen Linguine to resume paused charging."
-                    : "Quitting lets macOS charge normally.",
-                explain: """
+                title: c.usesAppleLimit ? "Keep the limit on quit" : "Keep charging paused on quit",
+                live: c.usesAppleLimit
+                    ? (settings.keepLimitAfterQuit
+                        ? "macOS keeps enforcing your limit after you quit."
+                        : "Quitting lets macOS charge to 100%.")
+                    : (settings.keepLimitAfterQuit
+                        ? "Reopen Linguine to resume paused charging."
+                        : "Quitting lets macOS charge normally."),
+                explain: c.usesAppleLimit ? """
+                    macOS enforces this limit itself, so it can stay in place \
+                    after Linguine quits. Turn this off to put macOS back to \
+                    100% when you quit.
+
+                    Discharge stops whenever you quit.
+                    """ : """
                     If charging is paused when you quit, it stays paused \
                     until you reopen Linguine. If charging is allowed, it \
                     remains allowed; Linguine cannot check the limit while closed.

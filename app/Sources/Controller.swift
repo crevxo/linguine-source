@@ -65,6 +65,13 @@ final class Controller: ObservableObject {
     private let topUpGrace: TimeInterval = 10 * 60
     private var heatHolding = false          // drives the resume hysteresis
 
+    /// macOS 27 only: why the charger is out of the circuit, if it is. With the
+    /// charge-pause keys locked, cutting the charger is the only way left to
+    /// stop charging on demand.
+    private var chargerCut: CutReason?
+    private enum CutReason { case heat, pause }
+    var usesAppleLimit: Bool { SMC.generation == .chargerOnly }
+
     /// Heat protection resumes a few degrees below where it stopped, so it
     /// can't flap on and off around a single threshold.
     private let heatResumeMarginC = 3.0
@@ -153,7 +160,9 @@ final class Controller: ObservableObject {
         timer?.invalidate()
         // Force-discharge is never left on — it would look like a dead charger.
         SMC.forceDischarge(false)
-        if !s.keepLimitAfterQuit { SMC.holdCharging(false) }
+        if !s.keepLimitAfterQuit {
+            if usesAppleLimit { AppleLimit.set(100) } else { SMC.holdCharging(false) }
+        }
     }
 
     /// A job you started by hand is a request to charge, so sleep doesn't
@@ -162,6 +171,18 @@ final class Controller: ObservableObject {
     private func prepareForSleep() {
         battery = Battery.read()   // the cached snapshot can be five seconds old
         guard daemonUp else { log("sleeping — helper offline, did nothing"); return }
+        if usesAppleLimit {
+            // macOS enforces its own limit while asleep. The only thing to undo
+            // is a cut charger, which would otherwise drain the battery all night.
+            if chargerCut != nil || dischargeActive || calibrationPhase == 1 || dischargeStopPending {
+                let stopped = setDischarge(false)
+                chargerCut = nil
+                log("sleeping — charger \(stopped ? "reconnected" : "could not be reconnected"), Apple's limit holds")
+            } else {
+                log("sleeping — battery \(battery.percent)%, Apple's limit holds while asleep")
+            }
+            return
+        }
         if dischargeActive || calibrationPhase == 1 || dischargeStopPending {
             let stopped = setDischarge(false)
             if battery.isPluggedIn { hold(true) }
@@ -238,9 +259,10 @@ final class Controller: ObservableObject {
         if dischargeStopPending, !setDischarge(false) { return }
 
         runDueTasks()
+        if usesAppleLimit { applyAppleLimit() }
 
         // Plugged in above the limit with nothing else going on: get back down.
-        if s.autoDischarge, battery.isPluggedIn, !dischargeActive, !topUpActive,
+        if s.autoDischarge, battery.isPluggedIn, !dischargeActive, !topUpActive, chargerCut == nil,
            !isCalibrating, !manualPause, !keepTopUp, level > Double(s.chargeLimit) + 0.5 {
             if setDischarge(true) {
                 dischargeActive = true
@@ -266,7 +288,9 @@ final class Controller: ObservableObject {
         // Heat outranks every charging job, including a top up or a calibration
         // you started. Those are the longest unattended charges there are, so
         // they're exactly when this has to apply.
-        if battery.isPluggedIn && s.heatProtection {
+        if usesAppleLimit {
+            if tickChargerCut() { return }
+        } else if battery.isPluggedIn && s.heatProtection {
             let hot = battery.temperatureC >= s.heatThresholdC
             let cooled = battery.temperatureC <= s.heatThresholdC - heatResumeMarginC
             if hot || (heatHolding && !cooled) {
@@ -318,6 +342,12 @@ final class Controller: ObservableObject {
             return
         }
 
+        if usesAppleLimit {
+            // macOS holds the limit itself; this only describes what it's doing.
+            mode = battery.isCharging ? .charging : .limiting
+            return
+        }
+
         let ceiling = Double(s.chargeLimit)
         let floor = s.sailingEnabled ? ceiling - Double(s.sailingDelta) : ceiling
 
@@ -330,6 +360,63 @@ final class Controller: ObservableObject {
             // so it drifts down instead of trickling at the ceiling.
             mode = gateClosed ? .limiting : .charging
         }
+    }
+
+    /// Keeps Apple's limit in step with Linguine's. A top up and the charging
+    /// half of calibration ask for 100; everything else asks for your limit,
+    /// snapped to a step Apple accepts.
+    private func applyAppleLimit() {
+        let snapped = AppleLimit.snap(s.chargeLimit)
+        if s.chargeLimit != snapped { s.chargeLimit = snapped }
+        let target = (topUpActive || calibrationPhase == 2) ? 100 : snapped
+        guard AppleLimit.current != target else { chargeError = nil; return }
+        chargeError = AppleLimit.set(target) ? nil : "Could not set the charge limit. Retrying…"
+    }
+
+    /// Heat protection and Pause on macOS 27. Returns true when it has taken
+    /// over this tick. The Mac runs on battery while the charger is cut, so the
+    /// cut lasts only as long as the reason for it.
+    private func tickChargerCut() -> Bool {
+        let hot = battery.temperatureC >= s.heatThresholdC
+        let cooled = battery.temperatureC <= s.heatThresholdC - heatResumeMarginC
+
+        switch chargerCut {
+        case .heat:
+            if s.heatProtection, !cooled, !manualPause {
+                if !SMC.isDischargeEngaged { setDischarge(true) }
+                mode = .heatHold
+                return true
+            }
+            guard setDischarge(false) else { return true }
+            chargerCut = nil
+            if !manualPause { Notifier.post("Charging resumed", "The battery has cooled down.") }
+        case .pause:
+            if manualPause {
+                if !SMC.isDischargeEngaged { setDischarge(true) }
+                mode = .paused
+                return true
+            }
+            guard setDischarge(false) else { return true }
+            chargerCut = nil
+        case nil:
+            break
+        }
+
+        if manualPause, battery.isPluggedIn, setDischarge(true) {
+            chargerCut = .pause
+            mode = .paused
+            return true
+        }
+        // Only while it is actually charging: a battery holding at the limit
+        // isn't taking in charge, so cutting the charger would just drain it.
+        if s.heatProtection, hot, battery.isPluggedIn, battery.isCharging, setDischarge(true) {
+            chargerCut = .heat
+            mode = .heatHold
+            let resume = Int(Temp.f(s.heatThresholdC - heatResumeMarginC))
+            Notifier.post("Charging paused for heat", "Running on battery until it cools to \(resume)°F.")
+            return true
+        }
+        return false
     }
 
     /// Compares against the state read at the top of this tick instead of
