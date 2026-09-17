@@ -164,13 +164,12 @@ struct RootView: View {
                 """)
             Spacer()
             HStack(spacing: 8) {
-                HStack(spacing: 2) {
+                HStack(spacing: 0) {
                     segment(.power, "bolt.fill")
                     segment(.stats, "chart.bar.fill")
                     segment(.schedule, "calendar")
                     segment(.settings, "slider.horizontal.3")
                 }
-                .padding(3)
                 .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(.quaternary))
 
                 // Quit sits apart from the tabs — it isn't one of them.
@@ -192,12 +191,14 @@ struct RootView: View {
             Image(systemName: icon)
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(panel == p ? AnyShapeStyle(.white) : AnyShapeStyle(.secondary))
-                .frame(width: 30, height: 22)
+                .frame(width: 27, height: 22)
                 .background {
                     if panel == p {
                         RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.accentColor)
                     }
                 }
+                .padding(3)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .help(p.title)
