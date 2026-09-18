@@ -309,7 +309,7 @@ struct RootView: View {
                     ? "Charging will stay paused if it is paused now. Reopen Linguine to resume it. Discharge will stop."
                     : "Charging returns to macOS. Your Mac can charge to 100% again.",
                 confirmLabel: "Quit",
-                onConfirm: { Controller.shared.stop(); NSApplication.shared.terminate(nil) },
+                onConfirm: { Controller.shared.stop(userQuit: true); NSApplication.shared.terminate(nil) },
                 onCancel: { confirming = nil })
         case .discharge:
             ConfirmPanel(
