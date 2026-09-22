@@ -33,11 +33,13 @@ enum AppleLimit {
         return (c, sel, unsafeBitCast(method_getImplementation(m), to: type))
     }
 
-    static var isSupported: Bool {
+    /// Asked once. Whether this Mac has Apple's limit can't change while
+    /// Linguine runs, and the call goes out to PowerUI like any other.
+    static let isSupported: Bool = {
         typealias F = @convention(c) (AnyObject, Selector) -> Bool
         guard let (c, sel, f) = imp("isMCLSupported", as: F.self) else { return false }
         return f(c, sel)
-    }
+    }()
 
     /// The limit macOS is enforcing right now, or nil if PowerUI won't say.
     static var current: Int? {
@@ -66,6 +68,16 @@ enum AppleLimit {
         guard let (c, sel, f) = imp("setMCLLimit:error:", as: Set.self) else { return false }
         var error: NSError?
         return f(c, sel, UInt8(value), &error) && error == nil
+    }
+
+    /// Switches Apple's limit off, for handing control back on quit. Setting
+    /// 100 would leave the feature enabled in System Settings instead.
+    @discardableResult
+    static func disable() -> Bool {
+        typealias F = @convention(c) (AnyObject, Selector, AutoreleasingUnsafeMutablePointer<NSError?>?) -> Bool
+        guard let (c, sel, f) = imp("disableMCL:", as: F.self) else { return false }
+        var error: NSError?
+        return f(c, sel, &error) && error == nil
     }
 
     /// Nearest limit Apple accepts.

@@ -568,7 +568,7 @@ struct RootView: View {
                 The helper communicates with the charge controller. Linguine \
                 cannot manage charging while it is offline.
                 """) {
-                statRow("Charging", c.gateClosed ? "Blocked by Linguine" : "Allowed", nil)
+                statRow("Charging", chargingStatus, nil)
                 if c.isDischarging { statRow("Adapter", "bypassed", nil) }
                 statRow("Helper", c.daemonUp ? "Running" : "Offline", nil)
                 statRow("Chip support", !c.supported ? "Not recognised"
@@ -631,6 +631,15 @@ struct RootView: View {
                     .frame(minWidth: 46, alignment: .trailing)
             }
         }
+    }
+
+    /// On macOS 27 Linguine never holds the gate itself, so gateClosed would
+    /// always read "Allowed" even while macOS is holding at the limit.
+    private var chargingStatus: String {
+        guard c.usesAppleLimit else { return c.gateClosed ? "Blocked by Linguine" : "Allowed" }
+        if c.isChargerCut { return "Charger disconnected" }
+        if c.mode == .limiting { return "Held at \(settings.chargeLimit)% by macOS" }
+        return "Allowed"
     }
 
     // MARK: settings

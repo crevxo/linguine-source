@@ -166,7 +166,7 @@ final class Controller: ObservableObject {
             // macOS keeps enforcing its limit with Linguine closed, so only a
             // deliberate quit gives it back. An update relaunch or a logout
             // would otherwise leave nothing holding the limit.
-            if usesAppleLimit { if userQuit { AppleLimit.set(100) } } else { SMC.holdCharging(false) }
+            if usesAppleLimit { if userQuit { AppleLimit.disable() } } else { SMC.holdCharging(false) }
         }
     }
 
@@ -249,7 +249,8 @@ final class Controller: ObservableObject {
             // The helper answered, so the read failed for the other reason:
             // we don't know this chip's keys. Re-probe in case it just started.
             daemonUp = true
-            supported = SMC.detect() != .unsupported
+            let found = SMC.detect()
+            supported = found != .unsupported && (found != .chargerOnly || AppleLimit.isSupported)
             if supported, let held = SMC.chargingHeld() { gateClosed = held }
         } else {
             daemonUp = false
@@ -540,7 +541,8 @@ final class Controller: ObservableObject {
             switch task.action {
             case .setLimit:
                 s.chargeLimit = task.limitValue
-                store.record("Set limit to \(task.limitValue)%")
+                let applied = usesAppleLimit ? AppleLimit.snap(task.limitValue) : task.limitValue
+                store.record("Set limit to \(applied)%")
             case .topUp:
                 dischargeActive = false
                 calibrationPhase = 0
@@ -617,4 +619,5 @@ final class Controller: ObservableObject {
     var isToppingUp: Bool { topUpActive }
     var isCalibrating: Bool { calibrationPhase != 0 }
     var isPaused: Bool { manualPause }
+    var isChargerCut: Bool { chargerCut != nil }
 }
