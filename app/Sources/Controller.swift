@@ -21,6 +21,10 @@ final class Controller: ObservableObject {
     @Published private(set) var mode: Mode = .onBattery
     @Published private(set) var daemonUp = false
     @Published private(set) var supported = true
+    /// macOS 27 only: whether macOS's own charge limit can be reached. Without
+    /// it nothing stops charging at the limit, but the charger switch still
+    /// works, so discharge and heat protection carry on.
+    @Published private(set) var limitAvailable = true
     @Published var statusNote = ""
     @Published private(set) var gateClosed = false
     @Published private(set) var flow = PowerFlow()
@@ -37,13 +41,26 @@ final class Controller: ObservableObject {
     // silently abandon something you started — an overnight top up especially.
     private var topUpActive = false        {
         didSet {
+            if topUpActive, !oldValue { topUpStartedAt = Date() }
+            if !topUpActive { topUpScheduled = false }
             saveJobs()
             guard !restoringJobs, oldValue != topUpActive else { return }
-            Notifier.post(topUpActive ? "Top up started" : "Top up finished",
-                          topUpActive ? "Charging to 100%. Back to your \(s.chargeLimit)% limit after."
-                                      : "Back to your \(s.chargeLimit)% limit.")
+            if topUpActive {
+                Notifier.post("Top up started", "Charging to 100%. Back to your \(s.chargeLimit)% limit after.")
+            } else if let why = topUpCancelReason {
+                Notifier.post("Top up canceled", why)
+            } else {
+                Notifier.post("Top up finished", "Back to your \(s.chargeLimit)% limit.")
+            }
+            topUpCancelReason = nil
         }
     }
+    private var topUpStartedAt: Date?
+    /// A scheduled top up was set up ahead of time for that night, so it waits
+    /// for the charger. One started by hand assumes you're plugged in now.
+    private var topUpScheduled = false   { didSet { saveJobs() } }
+    private var topUpCancelReason: String?
+    private let scheduledTopUpWait: TimeInterval = 12 * 3600
     private var calibrationPhase: Int = 0  { didSet { saveJobs() } }   // 0 off, 1 draining, 2 recharging
     private var dischargeActive = false    {
         didSet {
@@ -70,6 +87,11 @@ final class Controller: ObservableObject {
     /// stop charging on demand.
     private var chargerCut: CutReason?
     private var appliedAppleLimit: Int?
+
+    /// A cut charger runs the Mac on battery. Whatever the reason for the cut,
+    /// it ends here: heat or a pause is never worth a dead battery. A wrong
+    /// temperature reading once held a cut all the way to 1%.
+    private let cutFloor = 20.0
     private var appleLimitChecks = 0
     private enum CutReason { case heat, pause }
     var usesAppleLimit: Bool { SMC.generation == .chargerOnly }
@@ -83,13 +105,15 @@ final class Controller: ObservableObject {
     private struct Jobs: Codable {
         var topUp = false, discharge = false, pause = false, keepTopUp = false
         var calibration = 0
+        var topUpScheduled: Bool? = nil   // optional so older saved jobs still decode
         var savedAt = Date()
     }
 
     private func saveJobs() {
         guard !restoringJobs else { return }
         let j = Jobs(topUp: topUpActive, discharge: dischargeActive, pause: manualPause,
-                     keepTopUp: keepTopUp, calibration: calibrationPhase)
+                     keepTopUp: keepTopUp, calibration: calibrationPhase,
+                     topUpScheduled: topUpScheduled)
         if let raw = try? JSONEncoder().encode(j) { UserDefaults.standard.set(raw, forKey: "jobs") }
     }
 
@@ -100,6 +124,7 @@ final class Controller: ObservableObject {
         guard Date().timeIntervalSince(j.savedAt) < 24 * 3600 else { return }
         restoringJobs = true
         topUpActive = j.topUp
+        topUpScheduled = j.topUpScheduled ?? false
         dischargeActive = j.discharge
         manualPause = j.pause
         keepTopUp = j.keepTopUp
@@ -240,17 +265,17 @@ final class Controller: ObservableObject {
         if battery != snapshot { battery = snapshot }
         if let held = SMC.chargingHeld() {
             if !daemonUp { daemonUp = true }
-            // chargerOnly leans on PowerUI. Without it there is nothing to
-            // limit with, and saying so beats retrying forever.
-            let usable = SMC.generation != .chargerOnly || AppleLimit.isSupported
-            if supported != usable { supported = usable }
+            if !supported { supported = true }
+            let canLimit = SMC.generation != .chargerOnly || AppleLimit.isSupported
+            if limitAvailable != canLimit { limitAvailable = canLimit }
             if gateClosed != held { gateClosed = held }
         } else if Daemon.isReachable {
             // The helper answered, so the read failed for the other reason:
             // we don't know this chip's keys. Re-probe in case it just started.
             daemonUp = true
             let found = SMC.detect()
-            supported = found != .unsupported && (found != .chargerOnly || AppleLimit.isSupported)
+            supported = found != .unsupported
+            limitAvailable = found != .chargerOnly || AppleLimit.isSupported
             if supported, let held = SMC.chargingHeld() { gateClosed = held }
         } else {
             daemonUp = false
@@ -268,10 +293,11 @@ final class Controller: ObservableObject {
         if dischargeStopPending, !setDischarge(false) { return }
 
         runDueTasks()
-        if usesAppleLimit { applyAppleLimit() }
+        if usesAppleLimit && limitAvailable { applyAppleLimit() }
 
         // Plugged in above the limit with nothing else going on: get back down.
         if s.autoDischarge, battery.isPluggedIn, !dischargeActive, !topUpActive, chargerCut == nil,
+           !usesAppleLimit || limitAvailable,
            !isCalibrating, !manualPause, !keepTopUp, level > Double(s.chargeLimit) + 0.5 {
             if setDischarge(true) {
                 dischargeActive = true
@@ -323,10 +349,19 @@ final class Controller: ObservableObject {
             // Once you've been off the charger long enough to be genuinely
             // using the machine, that intent is stale — left armed it would
             // fire silently the next time you plug in.
-            if topUpActive, let since = unpluggedSince,
-               Date().timeIntervalSince(since) > topUpGrace {
-                topUpActive = false
-                statusNote = ""
+            // Count from whichever is later: unplugging or the top up starting.
+            // Counting from the unplug alone canceled a top up scheduled while
+            // already on battery within seconds of it starting.
+            if topUpActive, let since = unpluggedSince {
+                let from = max(since, topUpStartedAt ?? since)
+                let wait = topUpScheduled ? scheduledTopUpWait : topUpGrace
+                if Date().timeIntervalSince(from) > wait {
+                    topUpCancelReason = topUpScheduled
+                        ? "The charger wasn't connected within 12 hours."
+                        : "The charger was disconnected for 10 minutes."
+                    topUpActive = false
+                    statusNote = ""
+                }
             }
             hold(false)
             return
@@ -405,6 +440,13 @@ final class Controller: ObservableObject {
         let hot = battery.temperatureC >= s.heatThresholdC
         let cooled = battery.temperatureC <= s.heatThresholdC - heatResumeMarginC
 
+        if chargerCut != nil, level <= cutFloor {
+            guard setDischarge(false) else { return true }
+            if chargerCut == .pause { manualPause = false }
+            chargerCut = nil
+            Notifier.post("Charging resumed", "The battery reached \(Int(cutFloor))%.")
+        }
+
         switch chargerCut {
         case .heat:
             if s.heatProtection, !cooled, !manualPause {
@@ -431,6 +473,7 @@ final class Controller: ObservableObject {
             break
         }
 
+        guard level > cutFloor else { return false }
         if manualPause, battery.isPluggedIn, setDischarge(true) {
             chargerCut = .pause
             mode = .paused
@@ -504,6 +547,7 @@ final class Controller: ObservableObject {
         manualPause = false
         keepTopUp = false
         setDischarge(false)
+        topUpScheduled = false
         topUpActive = true
         statusNote = "Topping up to 100%"
         tick()
@@ -549,6 +593,7 @@ final class Controller: ObservableObject {
                 manualPause = false
                 keepTopUp = false
                 setDischarge(false)
+                topUpScheduled = true
                 topUpActive = true
                 statusNote = "Topping up to 100%"
                 store.record("Started top up")
@@ -617,6 +662,7 @@ final class Controller: ObservableObject {
 
     var isDischarging: Bool { dischargeActive }
     var isToppingUp: Bool { topUpActive }
+    var isTopUpScheduled: Bool { topUpScheduled }
     var isCalibrating: Bool { calibrationPhase != 0 }
     var isPaused: Bool { manualPause }
     var isChargerCut: Bool { chargerCut != nil }

@@ -35,6 +35,18 @@ enum Battery {
         return v as? T
     }
 
+    /// Battery temperature from the power chip, in °C. TB0T is the pack
+    /// sensor; TB1T is a second one on the same pack.
+    private static func smcTemperature() -> Double? {
+        for key in ["TB0T", "TB1T"] {
+            guard let b = Daemon.readKey(key), b.count == 4 else { continue }
+            let bits = UInt32(b[0]) | UInt32(b[1]) << 8 | UInt32(b[2]) << 16 | UInt32(b[3]) << 24
+            let t = Double(Float(bitPattern: bits))
+            if t > 0, t < 100 { return t }
+        }
+        return nil
+    }
+
     static func read() -> BatterySnapshot {
         var s = BatterySnapshot()
         guard service != 0 else { return s }
@@ -62,7 +74,13 @@ enum Battery {
         }
 
         // Reported in hundredths of a degree Celsius.
-        if let t: Int = prop("Temperature") { s.temperatureC = Double(t) / 100 }
+        if let t: Int = prop("Temperature") {
+            s.temperatureC = Double(t) / 100
+        } else if let t = smcTemperature() {
+            // macOS 27 dropped Temperature from AppleSmartBattery. Without this
+            // it reads as 0°C and heat protection can never trigger.
+            s.temperatureC = t
+        }
 
         if let ad: [String: Any] = prop("AdapterDetails") {
             s.adapterWatts = ad["Watts"] as? Int ?? 0

@@ -228,6 +228,9 @@ struct RootView: View {
         if !c.supported {
             return "This Mac’s charge controller is not supported."
         }
+        if c.usesAppleLimit, !c.limitAvailable, c.mode == .charging || c.mode == .limiting {
+            return "macOS’s charge limit isn’t available, so charging continues to 100%. Discharge and heat protection still work."
+        }
         switch c.mode {
         case .limiting:
             if c.usesAppleLimit { return "Holding at the limit." }
@@ -245,7 +248,10 @@ struct RootView: View {
         case .onBattery:
             // Only appears while a top up is still armed on battery, and it
             // clears itself within a few minutes.
-            return c.isToppingUp ? "Top Up cancels after 10 minutes unplugged." : nil
+            guard c.isToppingUp else { return nil }
+            return c.isTopUpScheduled
+                ? "Top Up starts when you plug in."
+                : "Top Up cancels after 10 minutes unplugged."
         case .charging:
             return nil
         }
@@ -268,7 +274,8 @@ struct RootView: View {
                 """)
 
             Pill(active: c.isToppingUp,
-                 enabled: c.supported && settings.chargeLimit < 100,
+                 enabled: c.supported && settings.chargeLimit < 100
+                    && (!c.usesAppleLimit || c.limitAvailable),
                  action: { c.isToppingUp ? c.cancelJobs() : c.topUp() }) {
                 HStack(spacing: 5) {
                     if c.isToppingUp { LiveDot() } else { Image(systemName: "plus.circle") }
@@ -572,7 +579,8 @@ struct RootView: View {
                 if c.isDischarging { statRow("Adapter", "bypassed", nil) }
                 statRow("Helper", c.daemonUp ? "Running" : "Offline", nil)
                 statRow("Chip support", !c.supported ? "Not recognised"
-                        : c.usesAppleLimit ? "macOS charge limit" : SMC.generation.rawValue.capitalized + " keys", nil)
+                        : c.usesAppleLimit ? (c.limitAvailable ? "macOS charge limit" : "Charger control only")
+                        : SMC.generation.rawValue.capitalized + " keys", nil)
             }
 
             statGroup("Charger", explain: nil) {
@@ -638,7 +646,7 @@ struct RootView: View {
     private var chargingStatus: String {
         guard c.usesAppleLimit else { return c.gateClosed ? "Blocked by Linguine" : "Allowed" }
         if c.isChargerCut { return "Charger disconnected" }
-        if c.mode == .limiting { return "Held at \(settings.chargeLimit)% by macOS" }
+        if c.mode == .limiting, c.limitAvailable { return "Held at \(settings.chargeLimit)% by macOS" }
         return "Allowed"
     }
 
