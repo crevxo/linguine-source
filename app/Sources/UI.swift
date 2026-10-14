@@ -657,7 +657,7 @@ struct RootView: View {
             if !c.usesAppleLimit {
             settingRow(
                 title: "Recharge range",
-                use: "Turn on if your Mac stays plugged in most of the day. It stops the battery from recharging after every small drop.",
+                use: "For a Mac that stays plugged in most of the day, so the battery doesn’t recharge after every small drop.",
                 live: settings.sailingEnabled
                     ? "Recharge below \(settings.chargeLimit - settings.sailingDelta)%. Stop at \(settings.chargeLimit)%."
                     : "Recharge whenever charge drops below your limit.",
@@ -688,7 +688,7 @@ struct RootView: View {
 
             settingRow(
                 title: "Heat protection",
-                use: "Turn on if your Mac runs hot while charging, like during games or video exports, or in a warm room.",
+                use: "For a Mac that runs hot while charging, like during games, video exports or in a warm room.",
                 live: settings.heatProtection
                     ? "Pause charging at \(Int(Temp.f(settings.heatThresholdC)))°F."
                     : "Charging will not pause for heat.",
@@ -714,7 +714,7 @@ struct RootView: View {
 
             settingRow(
                 title: "Use hardware percentage",
-                use: "Most people leave this off. Turn it on if charging stops a little above or below your limit.",
+                use: "Leave off unless charging keeps stopping a point or two away from your limit.",
                 live: settings.useHardwarePercent
                     ? "Limit follows the battery’s own reading."
                     : "Limit follows the macOS percentage.",
