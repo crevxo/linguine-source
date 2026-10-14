@@ -657,6 +657,7 @@ struct RootView: View {
             if !c.usesAppleLimit {
             settingRow(
                 title: "Recharge range",
+                use: "Turn on if your Mac stays plugged in most of the day. It stops the battery from recharging after every small drop.",
                 live: settings.sailingEnabled
                     ? "Recharge below \(settings.chargeLimit - settings.sailingDelta)%. Stop at \(settings.chargeLimit)%."
                     : "Recharge whenever charge drops below your limit.",
@@ -687,6 +688,7 @@ struct RootView: View {
 
             settingRow(
                 title: "Heat protection",
+                use: "Turn on if your Mac runs hot while charging, like during games or video exports, or in a warm room.",
                 live: settings.heatProtection
                     ? "Pause charging at \(Int(Temp.f(settings.heatThresholdC)))°F."
                     : "Charging will not pause for heat.",
@@ -712,6 +714,7 @@ struct RootView: View {
 
             settingRow(
                 title: "Use hardware percentage",
+                use: "Most people leave this off. Turn it on if charging stops a little above or below your limit.",
                 live: settings.useHardwarePercent
                     ? "Limit follows the battery’s own reading."
                     : "Limit follows the macOS percentage.",
@@ -730,6 +733,7 @@ struct RootView: View {
             if !c.usesAppleLimit {
             settingRow(
                 title: "Pause charging during sleep",
+                use: "Turn on if your Mac sleeps plugged in overnight and wakes up above your limit.",
                 live: settings.pauseChargingOnSleep
                     ? "Normal charging pauses before sleep."
                     : "Charging can continue while the Mac sleeps.",
@@ -749,6 +753,7 @@ struct RootView: View {
 
             settingRow(
                 title: "Discharge automatically",
+                use: "Turn on if you often plug in above your limit and want it brought down without pressing Discharge.",
                 live: settings.autoDischarge
                     ? "Drain to \(settings.chargeLimit)% when plugged in above your limit."
                     : "Extra charge stays until you use it.",
@@ -762,6 +767,7 @@ struct RootView: View {
 
             settingRow(
                 title: c.usesAppleLimit ? "Keep the limit on quit" : "Keep charging paused on quit",
+                use: c.usesAppleLimit ? "Leave on unless you want a full charge whenever Linguine is closed." : "Leave on so quitting Linguine doesn’t let the battery charge past your limit.",
                 live: c.usesAppleLimit
                     ? (settings.keepLimitAfterQuit
                         ? "macOS keeps enforcing your limit after you quit."
@@ -815,16 +821,18 @@ struct RootView: View {
         .toggleStyle(.switch)
     }
 
-    private func settingRow(title: String, live: String, explain: String,
+    /// The visible line says who needs the setting. What it's doing right now
+    /// and how it works sit behind the "?".
+    private func settingRow(title: String, use: String, live: String, explain: String,
                             isOn: Binding<Bool>) -> some View {
         HStack(alignment: .top, spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     Text(title).font(.ui.weight(.medium))
                         .fixedSize(horizontal: false, vertical: true)
-                    Explain(text: explain)
+                    Explain(text: live + "\n\n" + explain)
                 }
-                Text(live).font(.ui).foregroundStyle(.secondary)
+                Text(use).font(.ui).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 8)
