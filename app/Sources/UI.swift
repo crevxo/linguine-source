@@ -606,7 +606,7 @@ struct RootView: View {
                 """) {
                 Sparkline(values: history.samples.map(\.tempF), minSpan: 8)
                     .frame(height: 38)
-                statRow("Right now", "\(Int(Temp.f(c.battery.temperatureC)))°F", nil)
+                statRow("Right now", c.battery.temperatureKnown ? "\(Int(Temp.f(c.battery.temperatureC)))°F" : "—", nil)
             }
         }
     }
@@ -764,6 +764,60 @@ struct RootView: View {
                     """,
                 isOn: Binding(get: { settings.autoDischarge },
                               set: { settings.autoDischarge = $0; c.tick() }))
+
+            HStack(alignment: .top, spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text("Top Up time limit").font(.ui.weight(.medium))
+                        Explain(text: """
+                            Ends a Top Up that hasn’t finished after this long, \
+                            then returns to your usual limit. A Top Up also ends \
+                            if the charger stays unplugged: after 10 minutes for \
+                            one you start yourself, after 12 hours for a \
+                            scheduled one.
+                            """)
+                    }
+                    Text("Keeps a Top Up from staying on if you never plug in or it can’t reach 100%.")
+                        .font(.ui).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 8)
+                Picker("", selection: Binding(get: { settings.topUpTimeoutHours },
+                                              set: { settings.topUpTimeoutHours = $0 })) {
+                    ForEach([1, 2, 4, 8, 12], id: \.self) { Text("\($0) \($0 == 1 ? "hour" : "hours")").tag($0) }
+                    Text("Never").tag(0)
+                }
+                .labelsHidden().font(.ui).fixedSize()
+            }
+
+            settingRow(
+                title: "Stop Top Up at a set time",
+                use: "Turn on if you start Top Up at night and want it off by the time you leave.",
+                live: settings.topUpStopAtEnabled
+                    ? "Ends at \(String(format: "%d:%02d", (settings.topUpStopHour + 11) % 12 + 1, settings.topUpStopMinute)) \(settings.topUpStopHour < 12 ? "AM" : "PM")."
+                    : "A Top Up runs until it finishes or reaches its time limit.",
+                explain: """
+                    A Top Up still running at this time is canceled and your \
+                    usual limit comes back. It applies to every Top Up, \
+                    scheduled or not.
+                    """,
+                isOn: Binding(get: { settings.topUpStopAtEnabled },
+                              set: { settings.topUpStopAtEnabled = $0 }))
+
+            if settings.topUpStopAtEnabled {
+                DatePicker("", selection: Binding(
+                    get: {
+                        var comps = DateComponents()
+                        comps.hour = settings.topUpStopHour; comps.minute = settings.topUpStopMinute
+                        return Calendar.current.date(from: comps) ?? Date()
+                    },
+                    set: { d in
+                        let comps = Calendar.current.dateComponents([.hour, .minute], from: d)
+                        settings.topUpStopHour = comps.hour ?? 7
+                        settings.topUpStopMinute = comps.minute ?? 0
+                    }), displayedComponents: .hourAndMinute)
+                    .labelsHidden().font(.ui).fixedSize()
+            }
 
             settingRow(
                 title: c.usesAppleLimit ? "Keep the limit on quit" : "Keep charging paused on quit",

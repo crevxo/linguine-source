@@ -7,6 +7,7 @@ struct BatterySnapshot: Equatable {
     var isCharging = false
     var isPluggedIn = false
     var temperatureC = 0.0
+    var temperatureKnown = false
     var cycleCount = 0
     var healthPercent = 100      // usable capacity vs original
     var rawHealthPercent = 100   // harshest reading
@@ -37,6 +38,10 @@ enum Battery {
 
     /// Battery temperature from the power chip, in °C. TB0T is the pack
     /// sensor; TB1T is a second one on the same pack.
+    /// A failed read keeps the last good value, so one dropped read cannot
+    /// look like a cooled battery.
+    private static var lastTemperatureC: Double?
+
     private static func smcTemperature() -> Double? {
         for key in ["TB0T", "TB1T"] {
             guard let b = Daemon.readKey(key), b.count == 4 else { continue }
@@ -75,12 +80,13 @@ enum Battery {
 
         // Reported in hundredths of a degree Celsius.
         if let t: Int = prop("Temperature") {
-            s.temperatureC = Double(t) / 100
+            lastTemperatureC = Double(t) / 100
         } else if let t = smcTemperature() {
             // macOS 27 dropped Temperature from AppleSmartBattery. Without this
             // it reads as 0°C and heat protection can never trigger.
-            s.temperatureC = t
+            lastTemperatureC = t
         }
+        if let t = lastTemperatureC { s.temperatureC = t; s.temperatureKnown = true }
 
         if let ad: [String: Any] = prop("AdapterDetails") {
             s.adapterWatts = ad["Watts"] as? Int ?? 0

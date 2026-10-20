@@ -14,7 +14,11 @@ final class Settings: ObservableObject {
             "useHardwarePercent": false,
             "pauseChargingOnSleep": true,
             "autoDischarge": true,
-            "keepLimitAfterQuit": false
+            "keepLimitAfterQuit": false,
+            "topUpTimeoutHours": 12,
+            "topUpStopAtEnabled": false,
+            "topUpStopHour": 7,
+            "topUpStopMinute": 0
         ])
     }
     private init() { reg() }
@@ -54,6 +58,19 @@ final class Settings: ObservableObject {
     /// while it's asleep.
     var pauseChargingOnSleep: Bool {
         get { d.bool(forKey: "pauseChargingOnSleep") } set { store(newValue, current: pauseChargingOnSleep, key: "pauseChargingOnSleep") }
+    }
+    /// 0 means a top up never times out.
+    var topUpTimeoutHours: Int {
+        get { d.integer(forKey: "topUpTimeoutHours") } set { store(newValue, current: topUpTimeoutHours, key: "topUpTimeoutHours") }
+    }
+    var topUpStopAtEnabled: Bool {
+        get { d.bool(forKey: "topUpStopAtEnabled") } set { store(newValue, current: topUpStopAtEnabled, key: "topUpStopAtEnabled") }
+    }
+    var topUpStopHour: Int {
+        get { d.integer(forKey: "topUpStopHour") } set { store(newValue, current: topUpStopHour, key: "topUpStopHour") }
+    }
+    var topUpStopMinute: Int {
+        get { d.integer(forKey: "topUpStopMinute") } set { store(newValue, current: topUpStopMinute, key: "topUpStopMinute") }
     }
     var autoDischarge: Bool {
         get { d.bool(forKey: "autoDischarge") } set { store(newValue, current: autoDischarge, key: "autoDischarge") }

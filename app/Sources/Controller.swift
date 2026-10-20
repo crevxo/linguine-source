@@ -60,7 +60,6 @@ final class Controller: ObservableObject {
     /// for the charger. One started by hand assumes you're plugged in now.
     private var topUpScheduled = false   { didSet { saveJobs() } }
     private var topUpCancelReason: String?
-    private let scheduledTopUpWait: TimeInterval = 12 * 3600
     private var calibrationPhase: Int = 0  { didSet { saveJobs() } }   // 0 off, 1 draining, 2 recharging
     private var dischargeActive = false    {
         didSet {
@@ -106,6 +105,7 @@ final class Controller: ObservableObject {
         var topUp = false, discharge = false, pause = false, keepTopUp = false
         var calibration = 0
         var topUpScheduled: Bool? = nil   // optional so older saved jobs still decode
+        var topUpStartedAt: Date? = nil
         var savedAt = Date()
     }
 
@@ -113,7 +113,7 @@ final class Controller: ObservableObject {
         guard !restoringJobs else { return }
         let j = Jobs(topUp: topUpActive, discharge: dischargeActive, pause: manualPause,
                      keepTopUp: keepTopUp, calibration: calibrationPhase,
-                     topUpScheduled: topUpScheduled)
+                     topUpScheduled: topUpScheduled, topUpStartedAt: topUpStartedAt)
         if let raw = try? JSONEncoder().encode(j) { UserDefaults.standard.set(raw, forKey: "jobs") }
     }
 
@@ -125,6 +125,7 @@ final class Controller: ObservableObject {
         restoringJobs = true
         topUpActive = j.topUp
         topUpScheduled = j.topUpScheduled ?? false
+        if topUpActive, let started = j.topUpStartedAt { topUpStartedAt = started }
         dischargeActive = j.discharge
         manualPause = j.pause
         keepTopUp = j.keepTopUp
@@ -326,7 +327,7 @@ final class Controller: ObservableObject {
         if usesAppleLimit {
             if tickChargerCut() { return }
         } else if battery.isPluggedIn && s.heatProtection {
-            let hot = battery.temperatureC >= s.heatThresholdC
+            let hot = battery.temperatureKnown && battery.temperatureC >= s.heatThresholdC
             let cooled = battery.temperatureC <= s.heatThresholdC - heatResumeMarginC
             if hot || (heatHolding && !cooled) {
                 heatHolding = true
@@ -352,21 +353,12 @@ final class Controller: ObservableObject {
             // Count from whichever is later: unplugging or the top up starting.
             // Counting from the unplug alone canceled a top up scheduled while
             // already on battery within seconds of it starting.
-            if topUpActive, let since = unpluggedSince {
-                let from = max(since, topUpStartedAt ?? since)
-                let wait = topUpScheduled ? scheduledTopUpWait : topUpGrace
-                if Date().timeIntervalSince(from) > wait {
-                    topUpCancelReason = topUpScheduled
-                        ? "The charger wasn't connected within 12 hours."
-                        : "The charger was disconnected for 10 minutes."
-                    topUpActive = false
-                    statusNote = ""
-                }
-            }
+            expireTopUpIfDue()
             hold(false)
             return
         }
         unpluggedSince = nil
+        expireTopUpIfDue()
 
         if topUpActive {
             if level >= 99.5 {
@@ -437,7 +429,7 @@ final class Controller: ObservableObject {
     /// over this tick. The Mac runs on battery while the charger is cut, so the
     /// cut lasts only as long as the reason for it.
     private func tickChargerCut() -> Bool {
-        let hot = battery.temperatureC >= s.heatThresholdC
+        let hot = battery.temperatureKnown && battery.temperatureC >= s.heatThresholdC
         let cooled = battery.temperatureC <= s.heatThresholdC - heatResumeMarginC
 
         if chargerCut != nil, level <= cutFloor {
@@ -553,7 +545,20 @@ final class Controller: ObservableObject {
         tick()
     }
 
+    /// Ends a top up that has outlived its timeout, stop time or charger wait.
+    private func expireTopUpIfDue() {
+        guard topUpActive else { return }
+        let stop = s.topUpStopAtEnabled ? (hour: s.topUpStopHour, minute: s.topUpStopMinute) : nil
+        guard let why = TopUpRules.expiryReason(
+            now: Date(), startedAt: topUpStartedAt ?? Date(), unpluggedSince: unpluggedSince,
+            scheduled: topUpScheduled, timeoutHours: s.topUpTimeoutHours, stopAt: stop) else { return }
+        topUpCancelReason = why
+        topUpActive = false
+        statusNote = ""
+    }
+
     func cancelJobs() {
+        if topUpActive { topUpCancelReason = "You canceled it." }
         topUpActive = false
         dischargeActive = false
         calibrationPhase = 0
@@ -565,6 +570,7 @@ final class Controller: ObservableObject {
 
     func pauseCharging(_ on: Bool) {
         if on {
+            if topUpActive { topUpCancelReason = "Charging was paused." }
             topUpActive = false
             dischargeActive = false
             calibrationPhase = 0
