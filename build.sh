@@ -1,6 +1,7 @@
 #!/bin/bash
 # Builds Linguine.app into ./dist. No Xcode project needed.
-# The root helper (helper/linguined) is built and installed separately by install.sh.
+# The root helper (helper/linguined) ships inside the app; the app installs it on first
+# launch through the macOS password prompt (helper/setup.sh), and install.sh still can.
 set -e
 cd "$(dirname "$0")"
 
@@ -52,6 +53,7 @@ echo "==> resources"
 cp icon/Linguine.icns "$APP/Contents/Resources/Linguine.icns"
 # Template image for the menu bar; App.swift scales it to 19pt and tints it.
 cp icon/bar_54.png "$APP/Contents/Resources/MenuBarIcon.png"
+cp helper/linguined helper/setup.sh "$APP/Contents/Resources/"
 
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>

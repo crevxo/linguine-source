@@ -15,6 +15,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NSApp.terminate(nil)
             return
         }
+        if Setup.moveToApplicationsIfNeeded() { return }
+        Setup.installHelperIfNeeded()
         Controller.shared.start()
         Updater.shared.checkOnLaunch()
         Notifier.configure()
