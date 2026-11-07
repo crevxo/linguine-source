@@ -11,15 +11,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let mine = Bundle.main.bundleIdentifier ?? "com.linguine.app"
         let others = NSRunningApplication.runningApplications(withBundleIdentifier: mine)
             .filter { $0.processIdentifier != ProcessInfo.processInfo.processIdentifier }
-        if !others.isEmpty {
+        // A copy that just moved itself into Applications starts this one, then quits.
+        let deadline = Date().addingTimeInterval(5)
+        while CommandLine.arguments.contains("--moved"), others.contains(where: { !$0.isTerminated }), Date() < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        }
+        if others.contains(where: { !$0.isTerminated }) {
             NSApp.terminate(nil)
             return
         }
-        if Setup.moveToApplicationsIfNeeded() { return }
-        Setup.installHelperIfNeeded()
-        Controller.shared.start()
-        Updater.shared.checkOnLaunch()
-        Notifier.configure()
+        Setup.moveToApplicationsIfNeeded {
+            Setup.installHelperIfNeeded()
+            Controller.shared.start()
+            Updater.shared.checkOnLaunch()
+            Notifier.configure()
+        }
     }
     // Never leave the hardware switches flipped after we exit.
     func applicationWillTerminate(_ n: Notification) { Controller.shared.stop() }

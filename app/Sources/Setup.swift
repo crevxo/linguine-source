@@ -3,10 +3,12 @@ import AppKit
 /// First-launch setup, so Linguine can be installed by dragging it into Applications: offer to
 /// move out of Downloads, then install the root helper through the macOS password prompt.
 enum Setup {
-    /// True when Linguine moved itself and a fresh copy is starting from Applications.
-    static func moveToApplicationsIfNeeded() -> Bool {
+    /// Calls `carryOn` unless Linguine moved itself and a fresh copy is starting from Applications.
+    static func moveToApplicationsIfNeeded(else carryOn: @escaping () -> Void) {
         let current = originalLocation(of: Bundle.main.bundleURL)
-        guard needsMove(current.path) else { return false }
+        // Asked once per place: someone who keeps Linguine there on purpose is not asked every launch.
+        let declinedKey = "linguine.moveDeclinedPath"
+        guard needsMove(current.path), UserDefaults.standard.string(forKey: declinedKey) != current.path else { return carryOn() }
         // Replace an existing copy where it already lives; its login item points there.
         let personal = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Applications/" + current.lastPathComponent)
         let destination = FileManager.default.fileExists(atPath: personal.path)
@@ -22,23 +24,41 @@ enum Setup {
                : "Linguine will reopen from Applications.")
         alert.addButton(withTitle: "Move to Applications")
         alert.addButton(withTitle: "Not Now")
-        guard alert.runModal() == .alertFirstButtonReturn else { return false }
-
-        do {
-            let fm = FileManager.default
-            if fm.fileExists(atPath: destination.path) { try fm.trashItem(at: destination, resultingItemURL: nil) }
-            try fm.copyItem(at: current, to: destination)
-            try? fm.trashItem(at: current, resultingItemURL: nil)
-        } catch {
-            fail("Linguine could not move itself", "Drag Linguine into the Applications folder in Finder instead. \(error.localizedDescription)")
-            return false
+        guard alert.runModal() == .alertFirstButtonReturn else {
+            UserDefaults.standard.set(current.path, forKey: declinedKey)
+            return carryOn()
         }
+
+        // Copied in beside the old copy first, so a failed copy never leaves Applications empty.
+        let fm = FileManager.default
+        let staged = destination.deletingLastPathComponent().appendingPathComponent(".moving-\(UUID().uuidString).app")
+        var trashed: NSURL?
+        do {
+            try fm.copyItem(at: current, to: staged)
+            if fm.fileExists(atPath: destination.path) { try fm.trashItem(at: destination, resultingItemURL: &trashed) }
+            try fm.moveItem(at: staged, to: destination)
+        } catch {
+            try? fm.removeItem(at: staged)
+            if let trashed { try? fm.moveItem(at: trashed as URL, to: destination) }
+            fail("Linguine could not move itself", "Drag Linguine into the Applications folder in Finder instead. \(error.localizedDescription)")
+            return carryOn()
+        }
+        try? fm.trashItem(at: current, resultingItemURL: nil)
+
         let config = NSWorkspace.OpenConfiguration()
         config.createsNewApplicationInstance = true
-        NSWorkspace.shared.openApplication(at: destination, configuration: config) { _, _ in
-            DispatchQueue.main.async { NSApp.terminate(nil) }
+        config.arguments = ["--moved"]
+        NSWorkspace.shared.openApplication(at: destination, configuration: config) { _, error in
+            DispatchQueue.main.async {
+                // Quitting is only safe once the new copy is running; otherwise keep this one going.
+                if let error {
+                    fail("Linguine is in Applications but could not reopen", "Open it from the Applications folder. \(error.localizedDescription)")
+                    carryOn()
+                } else {
+                    NSApp.terminate(nil)
+                }
+            }
         }
-        return true
     }
 
     /// The helper is what actually stops charging. Without it Linguine can only watch.
