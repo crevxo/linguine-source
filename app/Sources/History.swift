@@ -6,11 +6,12 @@ struct Sample {
     let tempF: Double
 }
 
-/// A rolling hour of readings, so the graphs have something to draw.
+/// The last 720 readings: an hour while plugged in, longer on battery, where
+/// readings come every 30 seconds.
 final class History: ObservableObject {
     static let shared = History()
     private(set) var samples: [Sample] = []
-    private let cap = 720   // 5s apart -> one hour
+    private let cap = 720
 
     private init() { samples.reserveCapacity(cap) }
 
@@ -24,7 +25,8 @@ final class History: ObservableObject {
         guard let first = samples.first, samples.count > 1 else { return "" }
         let mins = Int(Date().timeIntervalSince(first.at) / 60)
         if mins < 1 { return "last few seconds" }
-        return mins < 60 ? "last \(mins) min" : "last hour"
+        if mins < 60 { return "last \(mins) min" }
+        return mins < 120 ? "last hour" : "last \(mins / 60) hours"
     }
 }
 

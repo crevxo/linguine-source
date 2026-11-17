@@ -1,6 +1,7 @@
 import Foundation
 import Combine
 import AppKit
+import IOKit.ps
 
 enum Mode: String {
     case limiting        // holding at the ceiling
@@ -34,6 +35,9 @@ final class Controller: ObservableObject {
     private var dischargeStopPending = false
 
     private var timer: Timer?
+    private var interval: TimeInterval = 0
+    /// While the panel is open it shows live numbers, so it gets fresh ones.
+    var panelOpen = false { didSet { if panelOpen != oldValue { tick() } } }
     private var signalSources: [DispatchSourceSignal] = []
     private let s = Settings.shared
 
@@ -179,9 +183,27 @@ final class Controller: ObservableObject {
             signalSources.append(src)
         }
 
+        // Plugging in or unplugging ticks at once, so polling can slow down on battery.
+        let me = Unmanaged.passUnretained(self).toOpaque()
+        if let src = IOPSNotificationCreateRunLoopSource({ ctx in
+            Unmanaged<Controller>.fromOpaque(ctx!).takeUnretainedValue().tick()
+        }, me)?.takeRetainedValue() {
+            CFRunLoopAddSource(CFRunLoopGetMain(), src, .defaultMode)
+        }
         tick()
-        timer = Timer.scheduledTimer(withTimeInterval: 5.0, repeats: true) { [weak self] _ in self?.tick() }
-        RunLoop.main.add(timer!, forMode: .common)
+    }
+
+    /// Every 5 seconds while there is charging to control or a panel to fill,
+    /// every 30 on battery. Tolerance lets macOS batch the wakeups.
+    private func retime() {
+        let want: TimeInterval = battery.isPluggedIn || panelOpen ? 5 : 30
+        guard want != interval else { return }
+        interval = want
+        timer?.invalidate()
+        let t = Timer(timeInterval: want, repeats: true) { [weak self] _ in self?.tick() }
+        t.tolerance = want * 0.2
+        RunLoop.main.add(t, forMode: .common)
+        timer = t
     }
 
     func stop(userQuit: Bool = false) {
@@ -261,6 +283,7 @@ final class Controller: ObservableObject {
         // holds it for about a second. Reading through that would block the
         // main thread, so this tick sits it out.
         if PowerMonitor.shared.sampling { return }
+        defer { retime() }
 
         let snapshot = Battery.read()
         if battery != snapshot { battery = snapshot }
@@ -281,10 +304,13 @@ final class Controller: ObservableObject {
         } else {
             daemonUp = false
         }
-        if daemonUp {
+        // Wattage is only shown in the panel and only used by heat protection.
+        if daemonUp, panelOpen || (s.heatProtection && battery.isPluggedIn) {
             let measured = PowerFlow.read(adapterRating: battery.adapterWatts,
                                           pluggedIn: battery.isPluggedIn)
             if flow != measured { flow = measured }
+        }
+        if daemonUp {
             History.shared.record(level: battery.rawPercent,
                                   tempF: Temp.f(battery.temperatureC))
         }

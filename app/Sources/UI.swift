@@ -6,6 +6,11 @@ private extension Font {
     static let ui      = Font.system(size: 13)
 }
 
+// The icon's cobalt, used instead of the system accent so the app looks the same on every Mac.
+extension Color {
+    static let linguineBlue = Color(red: 0x2F/255, green: 0x55/255, blue: 0xFF/255)
+}
+
 // MARK: - controls
 
 struct Pill<Content: View>: View {
@@ -22,7 +27,7 @@ struct Pill<Content: View>: View {
                 .foregroundStyle(active ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
                 .padding(.horizontal, compact ? 9 : 14).padding(.vertical, 7)
                 .background {
-                    if active { Capsule().fill(Color.accentColor) }
+                    if active { Capsule().fill(Color.linguineBlue) }
                     else { Capsule().fill(.quaternary) }
                 }
                 .fixedSize()
@@ -42,7 +47,7 @@ struct Explain: View {
         Button { open.toggle() } label: {
             Image(systemName: "questionmark.circle")
                 .font(.system(size: 12))
-                .foregroundStyle(open ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.secondary))
+                .foregroundStyle(open ? AnyShapeStyle(Color.linguineBlue) : AnyShapeStyle(.secondary))
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Learn more")
@@ -128,10 +133,11 @@ struct RootView: View {
         }
         .padding(16)
         .frame(width: 370)
-        .onAppear { sliderValue = Double(settings.chargeLimit) }
+        .onAppear { sliderValue = Double(settings.chargeLimit); c.panelOpen = true }
         // Closing the window resets the panel back to its default state, so it
         // never reopens mid-way through something you left behind.
         .onDisappear {
+            c.panelOpen = false
             panel = nil
             confirming = nil
         }
@@ -194,7 +200,7 @@ struct RootView: View {
                 .frame(width: 27, height: 22)
                 .background {
                     if panel == p {
-                        RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.accentColor)
+                        RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.linguineBlue)
                     }
                 }
                 .padding(3)
@@ -214,6 +220,7 @@ struct RootView: View {
                    step: c.usesAppleLimit ? 5 : 1) { editing in
                 if !editing { settings.chargeLimit = Int(sliderValue); c.tick() }
             }
+            .tint(.linguineBlue)
             // Only says something when it isn't obvious from the menu bar.
             if let note = ruleLine {
                 Text(note).font(.ui).foregroundStyle(.secondary)
@@ -352,7 +359,7 @@ struct RootView: View {
                     let total = max(f.adapterWatts, 0.1)
                     let batteryFrac = min(1, max(0, f.batteryWatts / total))
                     HStack(spacing: 2) {
-                        Capsule().fill(Color.accentColor)
+                        Capsule().fill(Color.linguineBlue)
                             .frame(width: geo.size.width * batteryFrac)
                         Capsule().fill(.quaternary)
                     }
@@ -365,12 +372,12 @@ struct RootView: View {
                 wattRow(String(format: "%.1f W", max(0, f.batteryWatts)),
                         pct(max(0, f.batteryWatts) / total),
                         f.batteryWatts > 0.2 ? "To battery" : "Not charging",
-                        swatch: Color.accentColor)
+                        swatch: Color.linguineBlue)
                 wattRow(String(format: "%.1f W", f.systemWatts), pct(f.systemWatts / total),
                         "Used by Mac", swatch: nil)
             } else {
                 wattRow(String(format: "%.1f W", f.systemWatts), nil,
-                        "From battery", swatch: Color.accentColor)
+                        "From battery", swatch: Color.linguineBlue)
                 if c.battery.timeToEmptyMinutes > 0 {
                     wattRow(timeString(c.battery.timeToEmptyMinutes), nil,
                             "Estimated time left", swatch: nil)
@@ -517,7 +524,7 @@ struct RootView: View {
                 }
 
                 Spacer()
-                Toggle("", isOn: task.enabled).labelsHidden()
+                Toggle("", isOn: task.enabled).labelsHidden().tint(.linguineBlue)
                 Button {
                     schedule.tasks.removeAll { $0.id == task.wrappedValue.id }
                 } label: {
@@ -873,6 +880,7 @@ struct RootView: View {
                 .font(.ui).foregroundStyle(.secondary)
         }
         .toggleStyle(.switch)
+        .tint(.linguineBlue)
     }
 
     /// The visible line says who needs the setting. What it's doing right now
@@ -924,12 +932,12 @@ struct Sparkline: View {
                         p.addLine(to: CGPoint(x: w, y: h))
                         p.closeSubpath()
                     }
-                    .fill(Color.accentColor.opacity(0.15))
+                    .fill(Color.linguineBlue.opacity(0.15))
                     Path { p in
                         p.move(to: pts[0])
                         for pt in pts.dropFirst() { p.addLine(to: pt) }
                     }
-                    .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 2, lineJoin: .round))
+                    .stroke(Color.linguineBlue, style: StrokeStyle(lineWidth: 2, lineJoin: .round))
                 }
             }
         }
