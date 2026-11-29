@@ -64,15 +64,23 @@ enum Setup {
     /// The helper is what actually stops charging. Without it Linguine can only watch.
     static func installHelperIfNeeded() {
         let fm = FileManager.default
-        guard !fm.fileExists(atPath: "/Library/LaunchDaemons/com.linguine.daemon.plist")
-                || !fm.fileExists(atPath: "/usr/local/libexec/linguined"),
+        let installed = "/usr/local/libexec/linguined"
+        let missing = !fm.fileExists(atPath: "/Library/LaunchDaemons/com.linguine.daemon.plist")
+            || !fm.fileExists(atPath: installed)
+        // An update can ship a helper that allows something new (the MagSafe
+        // light, for one). Without this, only fresh installs would get it.
+        let bundled = Bundle.main.path(forResource: "linguined", ofType: nil)
+        let outdated = !missing && bundled != nil && !fm.contentsEqual(atPath: bundled!, andPath: installed)
+        guard missing || outdated,
               let script = Bundle.main.path(forResource: "setup", ofType: "sh") else { return }
 
         NSApp.activate(ignoringOtherApps: true)
         let alert = NSAlert()
-        alert.messageText = "Install Linguine's charging helper?"
-        alert.informativeText = "A small background helper is what actually stops your Mac charging. macOS will ask for your password once."
-        alert.addButton(withTitle: "Install Helper")
+        alert.messageText = missing ? "Install Linguine's charging helper?" : "Update Linguine's charging helper?"
+        alert.informativeText = missing
+            ? "A small background helper is what actually stops your Mac charging. macOS will ask for your password once."
+            : "This version of Linguine comes with a newer helper. macOS will ask for your password once."
+        alert.addButton(withTitle: missing ? "Install Helper" : "Update Helper")
         alert.addButton(withTitle: "Not Now")
         guard alert.runModal() == .alertFirstButtonReturn else { return }
 

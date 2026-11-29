@@ -169,6 +169,8 @@ final class Controller: ObservableObject {
         // genuinely still running. Anything else was stale.
         SMC.forceDischarge(false)
         if !s.keepLimitAfterQuit { SMC.holdCharging(false) }
+        // A crash mid-blink can leave the light dark or amber.
+        MagSafeLight.shared.release()
 
         // applicationWillTerminate never runs when the process is signalled,
         // which is how logout, launchctl and updates stop us. Catch it.
@@ -208,6 +210,7 @@ final class Controller: ObservableObject {
 
     func stop(userQuit: Bool = false) {
         timer?.invalidate()
+        MagSafeLight.shared.release()
         // Force-discharge is never left on — it would look like a dead charger.
         SMC.forceDischarge(false)
         if !s.keepLimitAfterQuit {
@@ -223,6 +226,9 @@ final class Controller: ObservableObject {
     /// the limit while nothing is watching.
     private func prepareForSleep() {
         battery = Battery.read()   // the cached snapshot can be five seconds old
+        // The blink can't run while asleep; don't leave the light stuck off.
+        // The first tick after waking starts it again.
+        MagSafeLight.shared.release()
         guard daemonUp else { log("sleeping — helper offline, did nothing"); return }
         if usesAppleLimit {
             // macOS enforces its own limit while asleep. The only thing to undo
@@ -283,7 +289,12 @@ final class Controller: ObservableObject {
         // holds it for about a second. Reading through that would block the
         // main thread, so this tick sits it out.
         if PowerMonitor.shared.sampling { return }
-        defer { retime() }
+        defer {
+            retime()
+            let busy: Set<Mode> = [.toppingUp, .discharging, .calibrating]
+            let blink = s.blinkMagSafe && daemonUp && busy.contains(mode)
+            MagSafeLight.shared.update(blinking: blink ? (level >= 80 ? .green : .amber) : nil)
+        }
 
         let snapshot = Battery.read()
         if battery != snapshot { battery = snapshot }
