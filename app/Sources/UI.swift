@@ -772,6 +772,22 @@ struct RootView: View {
                 isOn: Binding(get: { settings.autoDischarge },
                               set: { settings.autoDischarge = $0; c.tick() }))
 
+            settingRow(
+                title: "Blink the MagSafe light",
+                use: "Turn on to see at a glance, from the charger, that Linguine is working on something.",
+                live: settings.blinkMagSafe
+                    ? "Blinks during Top Up, Discharge and calibration."
+                    : "macOS controls the light as usual.",
+                explain: """
+                    While a Top Up, Discharge or calibration runs, the light on \
+                    a MagSafe cable blinks: green at 80% or more, amber below \
+                    80%. When the job ends, macOS takes the light back.
+
+                    Only Macs that charge over MagSafe have this light.
+                    """,
+                isOn: Binding(get: { settings.blinkMagSafe },
+                              set: { settings.blinkMagSafe = $0; c.tick() }))
+
             HStack(alignment: .top, spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
