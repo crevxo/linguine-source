@@ -1,7 +1,6 @@
 // linguined - root helper daemon for Linguine.
 // Listens on a unix socket, exposes a WHITELISTED set of SMC operations plus
-// per-process energy sampling. Writes are restricted to charge-control keys
-// and the MagSafe light.
+// per-process energy sampling. Writes are restricted to charge-control keys.
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -23,24 +22,18 @@ typedef struct { UInt32 key; vers_t v; plimit_t p; keyinfo_t keyInfo;
 
 static io_connect_t conn = 0;
 
-// Only these keys may be written. Everything else is read-only, so a
+// Only these keys may be written. Everything else is read-only.
+// The app only ever writes these two. Anything else is refused, so a
 // compromised local process can't reach the rest of the power chip.
 // Both generations of charge-control keys: CHTE/CHIE on M3 and later,
 // CH0B/CH0C/CH0I on M1 and M2. Nothing else on the chip is writable.
-// ACLC is the MagSafe light. It is writable too, but only with the four
-// colours the app uses (see led_ok), never anything else.
-static const char *WRITABLE[] = { "CHTE", "CHIE", "CH0B", "CH0C", "CH0I", "ACLC", NULL };
+static const char *WRITABLE[] = { "CHTE", "CHIE", "CH0B", "CH0C", "CH0I", NULL };
 
 static UInt32 s2k(const char *s){ return ((UInt32)s[0]<<24)|((UInt32)s[1]<<16)|((UInt32)s[2]<<8)|(UInt32)s[3]; }
 
 static int writable(const char *key){
     for(int i=0; WRITABLE[i]; i++) if(!strncmp(key, WRITABLE[i], 4)) return 1;
     return 0;
-}
-
-// 00 hands the light back to macOS, 01 off, 03 green, 04 amber.
-static int led_ok(const unsigned char *b, UInt32 len){
-    return len == 1 && (b[0] == 0x00 || b[0] == 0x01 || b[0] == 0x03 || b[0] == 0x04);
 }
 
 static int smc_open(void){
@@ -107,7 +100,6 @@ static void handle(int fd, char *line){
         size_t hl = strlen(hex);
         if(hl%2 || hl/2>32){ reply(fd,"err badhex\n"); return; }
         for(size_t i=0;i<hl;i+=2){ unsigned v; if(sscanf(hex+i,"%2x",&v)!=1){ reply(fd,"err badhex\n"); return; } b[len++]=(unsigned char)v; }
-        if(!strncmp(key,"ACLC",4) && !led_ok(b,len)){ reply(fd,"err forbidden\n"); return; }
         int r = smc_write(key,b,len);
         reply(fd, r==0 ? "ok\n" : (r==-2 ? "err badsize\n" : "err nowrite\n"));
         return;
