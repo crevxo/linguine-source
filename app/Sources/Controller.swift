@@ -50,11 +50,11 @@ final class Controller: ObservableObject {
             saveJobs()
             guard !restoringJobs, oldValue != topUpActive else { return }
             if topUpActive {
-                Notifier.post("Top up started", "Charging to 100%. Back to your \(s.chargeLimit)% limit after.")
+                Notifier.post("Charge to Full Now started", "Charging to 100%. Back to your \(s.chargeLimit)% limit after.")
             } else if let why = topUpCancelReason {
-                Notifier.post("Top up canceled", why)
+                Notifier.post("Charge to Full Now canceled", why)
             } else {
-                Notifier.post("Top up finished", "Back to your \(s.chargeLimit)% limit.")
+                Notifier.post("Charge to Full Now finished", "Back to your \(s.chargeLimit)% limit.")
             }
             topUpCancelReason = nil
         }
@@ -90,12 +90,16 @@ final class Controller: ObservableObject {
     /// stop charging on demand.
     private var chargerCut: CutReason?
     private var appliedAppleLimit: Int?
+    /// Whether the Charge to Full Now that macOS has on is one Linguine started
+    /// or took on. Cleared only once the limit is back, so a failed revert is
+    /// retried rather than mistaken for a fresh click in the battery menu.
+    private var ownsAppleFullCharge = false
 
     /// A cut charger runs the Mac on battery. Whatever the reason for the cut,
     /// it ends here: heat or a pause is never worth a dead battery. A wrong
     /// temperature reading once held a cut all the way to 1%.
     private let cutFloor = 20.0
-    private var appleLimitChecks = 0
+    private var lastAppleLimitCheck = Date.distantPast
     private enum CutReason { case heat, pause }
     var usesAppleLimit: Bool { SMC.generation == .chargerOnly }
 
@@ -425,25 +429,59 @@ final class Controller: ObservableObject {
     }
 
     /// Keeps Apple's limit in step with Linguine's. A top up and the charging
-    /// half of calibration ask for 100; everything else asks for your limit,
-    /// snapped to a step Apple accepts.
+    /// half of calibration ask for 100 through Apple's Charge to Full Now;
+    /// everything else asks for your limit, snapped to a step Apple accepts.
     private func applyAppleLimit() {
         let snapped = AppleLimit.snap(s.chargeLimit)
         if s.chargeLimit != snapped { s.chargeLimit = snapped }
-        let target = (topUpActive || calibrationPhase == 2) ? 100 : snapped
+        let wantsFull = topUpActive || calibrationPhase == 2
+        let target = wantsFull ? 100 : snapped
 
         // Reading the limit is a synchronous round trip to powerd on the main
         // thread, so it runs once a minute rather than every tick. Anything
-        // changed in System Settings is picked up within that minute.
-        appleLimitChecks += 1
-        if appliedAppleLimit == target, appleLimitChecks % 12 != 0 { chargeError = nil; return }
-        guard AppleLimit.current != target else {
+        // changed in System Settings or the battery menu is picked up within
+        // that minute.
+        // By the clock, not by ticks: ticks slow to every 30 seconds while the
+        // charger is cut, which stretched "once a minute" to six.
+        if appliedAppleLimit == target, Date().timeIntervalSince(lastAppleLimitCheck) < 60 {
+            chargeError = nil; return
+        }
+        lastAppleLimitCheck = Date()
+
+        let fullNow = AppleLimit.chargingToFull
+        if wantsFull, snapped < 100 {
+            // The same Charge to Full Now as the battery menu. Raising the limit
+            // to 100 is the fallback if Apple refuses it.
+            if fullNow || AppleLimit.chargeToFullNow() || AppleLimit.set(100) {
+                appliedAppleLimit = 100
+                ownsAppleFullCharge = true
+                chargeError = nil
+            } else {
+                appliedAppleLimit = nil
+                chargeError = "Could not start charging to 100%. Retrying…"
+            }
+            return
+        }
+        // Charge to Full Now that Linguine didn't start came from the battery
+        // menu. Undoing it would ignore what you just clicked, so it becomes a
+        // top up, with its time limit and its return to your limit at 100%.
+        if fullNow, !ownsAppleFullCharge, calibrationPhase == 0, snapped < 100 {
+            adoptAppleFullCharge()
+            appliedAppleLimit = 100
+            ownsAppleFullCharge = true
+            chargeError = nil
+            return
+        }
+        // Setting the limit also ends a Charge to Full Now that has done its job.
+        guard AppleLimit.current != target || fullNow else {
             appliedAppleLimit = target
+            ownsAppleFullCharge = false
             chargeError = nil
             return
         }
         if AppleLimit.set(target) {
             appliedAppleLimit = target
+            ownsAppleFullCharge = false
             chargeError = nil
         } else {
             appliedAppleLimit = nil
@@ -559,6 +597,18 @@ final class Controller: ObservableObject {
         tick()
     }
 
+    /// Charge to Full Now clicked in the battery menu, taken on as a top up.
+    /// Runs inside tick, so it sets state rather than calling topUp().
+    private func adoptAppleFullCharge() {
+        if dischargeActive { dischargeActive = false; setDischarge(false) }
+        manualPause = false
+        keepTopUp = false
+        topUpScheduled = false
+        topUpActive = true
+        statusNote = "Charging to 100%"
+        log("battery menu Charge to Full Now — taken on as a top up")
+    }
+
     func topUp() {
         dischargeActive = false
         calibrationPhase = 0
@@ -567,7 +617,7 @@ final class Controller: ObservableObject {
         setDischarge(false)
         topUpScheduled = false
         topUpActive = true
-        statusNote = "Topping up to 100%"
+        statusNote = "Charging to 100%"
         tick()
     }
 
@@ -627,8 +677,8 @@ final class Controller: ObservableObject {
                 setDischarge(false)
                 topUpScheduled = true
                 topUpActive = true
-                statusNote = "Topping up to 100%"
-                store.record("Started top up")
+                statusNote = "Charging to 100%"
+                store.record("Started Charge to Full Now")
             case .calibrate:
                 topUpActive = false
                 dischargeActive = false

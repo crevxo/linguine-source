@@ -71,6 +71,12 @@ enum Setup {
         // installed. Without this, only fresh installs would get the change.
         let bundled = Bundle.main.path(forResource: "linguined", ofType: nil)
         let outdated = !missing && bundled != nil && !fm.contentsEqual(atPath: bundled!, andPath: installed)
+        // Not Now on an update is remembered for that helper, so it isn't asked
+        // at every launch and login. A different helper asks again.
+        let declinedKey = "linguine.helperUpdateDeclined"
+        let bundledID = bundled.flatMap { try? fm.attributesOfItem(atPath: $0) }
+            .map { "\(($0[.size] as? Int) ?? 0)-\(($0[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0)" }
+        if outdated, let id = bundledID, UserDefaults.standard.string(forKey: declinedKey) == id { return }
         guard missing || outdated,
               let script = Bundle.main.path(forResource: "setup", ofType: "sh") else { return }
 
@@ -79,10 +85,13 @@ enum Setup {
         alert.messageText = missing ? "Install Linguine's charging helper?" : "Update Linguine's charging helper?"
         alert.informativeText = missing
             ? "A small background helper is what actually stops your Mac charging. macOS will ask for your password once."
-            : "This version of Linguine comes with a newer helper. macOS will ask for your password once."
+            : "This version of Linguine comes with a different version of its helper. macOS will ask for your password once."
         alert.addButton(withTitle: missing ? "Install Helper" : "Update Helper")
         alert.addButton(withTitle: "Not Now")
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        guard alert.runModal() == .alertFirstButtonReturn else {
+            if outdated, let id = bundledID { UserDefaults.standard.set(id, forKey: declinedKey) }
+            return
+        }
 
         // The script runs as root, so only from a bundle whose signature still holds.
         let verify = Process()

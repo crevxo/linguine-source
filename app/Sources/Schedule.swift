@@ -6,7 +6,7 @@ enum TaskAction: String, Codable, CaseIterable, Identifiable {
     var label: String {
         switch self {
         case .setLimit:  return "Set limit to"
-        case .topUp:     return "Top up to 100%"
+        case .topUp:     return "Charge to Full Now"
         case .calibrate: return "Calibrate"
         case .discharge: return "Discharge to limit"
         case .pause:     return "Pause charging"

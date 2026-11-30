@@ -1,6 +1,8 @@
 import Foundation
 
 final class Settings: ObservableObject {
+    /// 104°F. Heat protection's slider marks it and can reset to it.
+    static let defaultHeatThresholdC = 40.0
     static let shared = Settings()
     private let d = UserDefaults.standard
 
@@ -10,7 +12,7 @@ final class Settings: ObservableObject {
             "sailingEnabled": true,
             "sailingDelta": 5,
             "heatProtection": true,
-            "heatThresholdC": 40.0,
+            "heatThresholdC": Settings.defaultHeatThresholdC,
             "useHardwarePercent": false,
             "pauseChargingOnSleep": true,
             "autoDischarge": true,
