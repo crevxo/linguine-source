@@ -15,7 +15,6 @@ final class Settings: ObservableObject {
             "pauseChargingOnSleep": true,
             "autoDischarge": true,
             "keepLimitAfterQuit": false,
-            "blinkMagSafe": true,
             "topUpTimeoutHours": 12,
             "topUpStopAtEnabled": false,
             "topUpStopHour": 7,
@@ -78,10 +77,6 @@ final class Settings: ObservableObject {
     }
     var keepLimitAfterQuit: Bool {
         get { d.bool(forKey: "keepLimitAfterQuit") } set { store(newValue, current: keepLimitAfterQuit, key: "keepLimitAfterQuit") }
-    }
-    /// Blink the MagSafe light while a Top Up, Discharge or calibration runs.
-    var blinkMagSafe: Bool {
-        get { d.bool(forKey: "blinkMagSafe") } set { store(newValue, current: blinkMagSafe, key: "blinkMagSafe") }
     }
     var useHardwarePercent: Bool {
         get { d.bool(forKey: "useHardwarePercent") } set { store(newValue, current: useHardwarePercent, key: "useHardwarePercent") }
