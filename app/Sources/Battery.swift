@@ -9,8 +9,7 @@ struct BatterySnapshot: Equatable {
     var temperatureC = 0.0
     var temperatureKnown = false
     var cycleCount = 0
-    var healthPercent = 100      // usable capacity vs original
-    var rawHealthPercent = 100   // harshest reading
+    var healthPercent = 100      // what it holds now vs its rated size
     var designCapacity = 0
     var maxCapacity = 0
     var nominalCapacity = 0
@@ -56,10 +55,19 @@ enum Battery {
         var s = BatterySnapshot()
         guard service != 0 else { return s }
 
-        let current: Int = prop("AppleRawCurrentCapacity") ?? 0
-        let maxCap: Int  = prop("AppleRawMaxCapacity") ?? 1
-        let design: Int  = prop("DesignCapacity") ?? maxCap
-        let nominal: Int = prop("NominalChargeCapacity") ?? maxCap
+        // macOS 27 moved the mAh figures into the BatteryData dictionary.
+        // Read at the top level first, for older macOS.
+        // Fetched only if a key is missing up top: it's a whole dictionary.
+        var data: [String: Any]?
+        func mAh(_ key: String) -> Int? {
+            if let v: Int = prop(key) { return v }
+            if data == nil { data = prop("BatteryData") ?? [:] }
+            return data?[key] as? Int
+        }
+        let current = mAh("AppleRawCurrentCapacity") ?? 0
+        let maxCap  = mAh("AppleRawMaxCapacity") ?? 1
+        let design  = mAh("DesignCapacity") ?? maxCap
+        let nominal = mAh("NominalChargeCapacity") ?? maxCap
 
         s.maxCapacity = maxCap
         s.designCapacity = design
@@ -69,13 +77,17 @@ enum Battery {
         s.isCharging = prop("IsCharging") ?? false
         s.isPluggedIn = prop("ExternalConnected") ?? false
         s.cycleCount = prop("CycleCount") ?? 0
-        s.timeToFullMinutes = prop("AvgTimeToFull") ?? -1
-        s.timeToEmptyMinutes = prop("AvgTimeToEmpty") ?? -1
+        // 65535 means macOS is still estimating, not 1092 hours.
+        func minutes(_ key: String) -> Int {
+            guard let m: Int = prop(key), m >= 0, m < 65535 else { return -1 }
+            return m
+        }
+        s.timeToFullMinutes = minutes("AvgTimeToFull")
+        s.timeToEmptyMinutes = minutes("AvgTimeToEmpty")
 
         if design > 0 {
-            // macOS Settings shows a smoothed figure we can't reproduce exactly.
-            s.healthPercent = Int((Double(nominal) / Double(design) * 100).rounded())
-            s.rawHealthPercent = Int((Double(maxCap) / Double(design) * 100).rounded())
+            // Can pass 100: batteries ship a little above their rating.
+            s.healthPercent = Int((Double(maxCap) / Double(design) * 100).rounded())
         }
 
         // Reported in hundredths of a degree Celsius.

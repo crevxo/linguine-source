@@ -22,7 +22,7 @@ and keeps a history of charge over time.
 
 ## Schedules
 
-Schedule a limit change, Top Up, calibration, discharge to the limit, or a
+Schedule a limit change, Charge to Full Now, calibration, discharge to the limit, or a
 charging pause. Each task can repeat daily, on weekdays, weekly, every two
 weeks, or monthly.
 

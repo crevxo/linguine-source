@@ -106,8 +106,11 @@ static void handle(int fd, char *line){
     }
 
     if(!strcmp(cmd,"tasks")){
-        FILE *p = popen("/usr/bin/powermetrics --samplers tasks --show-process-energy "
-                        "-n 1 -i 400 2>/dev/null", "r");
+        // cpu_power adds the measured CPU + GPU + Neural Engine power, which
+        // is what the per-app split is taken from. One second, not 0.4: a
+        // shorter window let one burst decide the whole list.
+        FILE *p = popen("/usr/bin/powermetrics --samplers tasks,cpu_power --show-process-energy "
+                        "-n 1 -i 1000 2>/dev/null", "r");
         if(!p){ reply(fd,"err nopower\n"); return; }
         reply(fd,"ok begin\n");
         char buf[1024];

@@ -80,6 +80,26 @@ enum AppleLimit {
         return f(c, sel, &error) && error == nil
     }
 
+    /// Whether Apple's "Charge to Full Now" is on: the item in the battery
+    /// menu, or one Linguine started. While it is, the limit reads 100 and
+    /// `isMCLCurrentlyEnabled:` reads 3 instead of 1. Setting a limit ends it.
+    static var chargingToFull: Bool {
+        typealias F = @convention(c) (AnyObject, Selector, AutoreleasingUnsafeMutablePointer<NSError?>?) -> UInt64
+        guard let (c, sel, f) = imp("isMCLCurrentlyEnabled:", as: F.self) else { return false }
+        var error: NSError?
+        return f(c, sel, &error) == 3 && error == nil
+    }
+
+    /// Apple's "Charge to Full Now": lifts the limit to 100 for now and keeps
+    /// the saved limit underneath. The same call the battery menu makes.
+    @discardableResult
+    static func chargeToFullNow() -> Bool {
+        typealias F = @convention(c) (AnyObject, Selector, AutoreleasingUnsafeMutablePointer<NSError?>?) -> Bool
+        guard let (c, sel, f) = imp("temporarilyDisableMCL:", as: F.self) else { return false }
+        var error: NSError?
+        return f(c, sel, &error) && error == nil
+    }
+
     /// Nearest limit Apple accepts.
     static func snap(_ limit: Int) -> Int {
         steps.min(by: { abs($0 - limit) < abs($1 - limit) }) ?? 80
