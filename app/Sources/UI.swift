@@ -246,8 +246,8 @@ struct RootView: View {
         case .toppingUp:   return "Charging to 100%."
         case .calibrating: return c.statusNote.isEmpty ? "Calibrating" : c.statusNote
         case .heatHold:
-            if c.usesAppleLimit { return "Too warm to charge. Running on battery until it cools." }
-            return "Charging paused above \(Int(Temp.f(settings.heatThresholdC)))°F."
+            if c.usesAppleLimit { return "Battery too warm to charge. Running on battery until it cools." }
+            return "Charging paused: battery above \(Int(Temp.f(settings.heatThresholdC)))°F."
         case .onBattery:
             // Only appears while a top up is still armed on battery, and it
             // clears itself within a few minutes.
@@ -611,12 +611,16 @@ struct RootView: View {
                 statRow(c.battery.isCharging ? "Time until full" : "Battery time left", timeEstimate, nil)
             }
 
-            statGroup("Temperature", explain: """
-                Heat wears a battery out faster. Under 95°F is fine.
+            statGroup("Battery temperature", explain: """
+                The battery’s own sensor, not the processor’s. The processor \
+                runs much hotter, often 140°F or more, and other apps like \
+                Stats show that one.
+
+                Under 113°F is fine for the battery.
                 """) {
                 Sparkline(values: history.samples.map(\.tempF), minSpan: 8)
                     .frame(height: 38)
-                statRow("Battery now", c.battery.temperatureKnown ? "\(Int(Temp.f(c.battery.temperatureC)))°F" : "—", nil)
+                statRow("Right now", c.battery.temperatureKnown ? "\(Int(Temp.f(c.battery.temperatureC)))°F" : "—", nil)
             }
         }
     }
@@ -696,17 +700,23 @@ struct RootView: View {
             }
 
             settingRow(
-                title: "Heat protection",
+                title: "Battery heat protection",
                 use: "For a Mac that runs hot while charging, like during games, video exports or in a warm room.",
                 live: settings.heatProtection
-                    ? "Pause charging at \(Int(Temp.f(settings.heatThresholdC)))°F."
+                    ? "Pause charging when the battery reaches \(Int(Temp.f(settings.heatThresholdC)))°F."
                     : "Charging will not pause for heat.",
                 explain: c.usesAppleLimit ? """
                     Stops charging when the battery gets this hot. Your Mac \
                     runs on battery until it cools down.
+
+                    This is the battery’s temperature. The processor runs \
+                    much hotter, and that’s normal.
                     """ : """
                     Pauses charging when the battery gets this hot, and \
                     starts again once it cools.
+
+                    This is the battery’s temperature. The processor runs \
+                    much hotter, and that’s normal.
                     """,
                 isOn: Binding(get: { settings.heatProtection },
                               set: { settings.heatProtection = $0; c.tick() }))

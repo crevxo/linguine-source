@@ -545,7 +545,7 @@ final class Controller: ObservableObject {
             chargerCut = .heat
             mode = .heatHold
             let resume = Int(Temp.f(s.heatThresholdC - heatResumeMarginC))
-            Notifier.post("Charging paused for heat", "Running on battery until it cools to \(resume)°F.")
+            Notifier.post("Charging paused for heat", "Running on battery until the battery cools to \(resume)°F.")
             return true
         }
         return false
