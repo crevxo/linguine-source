@@ -714,35 +714,46 @@ struct RootView: View {
             if settings.heatProtection {
                 let defaultF = Temp.f(Settings.defaultHeatThresholdC).rounded()
                 let currentF = Temp.f(settings.heatThresholdC).rounded()
+                // Where the default sits along the track. The knob's centre
+                // can't reach the ends, so the track is inset by its radius.
+                let range = 86.0...122.0
+                let frac = (defaultF - range.lowerBound) / (range.upperBound - range.lowerBound)
+                let notchX = { (w: CGFloat) in 10 + (w - 20) * frac }
                 VStack(spacing: 2) {
                     HStack(spacing: 10) {
-                        // 104°F sits at the exact middle of 86...122, so the
-                        // notch for the default is the centre of the track.
                         Slider(value: Binding(get: { Temp.f(settings.heatThresholdC) },
                                               set: { settings.heatThresholdC = Temp.c($0) }),
-                               in: 86...122, step: 1)
-                            .overlay(alignment: .bottom) {
-                                Capsule().fill(Color.secondary.opacity(0.6))
-                                    .frame(width: 2, height: 7).offset(y: 5)
-                                    .allowsHitTesting(false)
+                               in: range, step: 1)
+                            .overlay {
+                                GeometryReader { g in
+                                    Capsule().fill(Color.secondary.opacity(0.6))
+                                        .frame(width: 2, height: 7)
+                                        .position(x: notchX(g.size.width), y: g.size.height + 5)
+                                }
+                                .allowsHitTesting(false)
                             }
                         Text("\(Int(currentF))°F")
                             .font(.ui.weight(.medium)).monospacedDigit()
                             .frame(width: 44, alignment: .trailing)
                     }
                     HStack(spacing: 10) {
-                        Group {
-                            if currentF == defaultF {
-                                Text("Default").foregroundStyle(.secondary)
-                            } else {
-                                Button("Reset to \(Int(defaultF))°F") {
-                                    settings.heatThresholdC = Settings.defaultHeatThresholdC
-                                    c.tick()
+                        GeometryReader { g in
+                            Group {
+                                if currentF == defaultF {
+                                    Text("Default").foregroundStyle(.secondary)
+                                } else {
+                                    Button("Reset to \(Int(defaultF))°F") {
+                                        settings.heatThresholdC = Settings.defaultHeatThresholdC
+                                        c.tick()
+                                    }
+                                    .buttonStyle(.plain).foregroundStyle(Color.linguineBlue)
                                 }
-                                .buttonStyle(.plain).foregroundStyle(Color.linguineBlue)
                             }
+                            .font(.ui).fixedSize()
+                            // Under the notch, kept inside the row near the ends.
+                            .position(x: min(max(notchX(g.size.width), 50), g.size.width - 50), y: 9)
                         }
-                        .font(.ui).frame(maxWidth: .infinity)
+                        .frame(height: 18)
                         Color.clear.frame(width: 44, height: 1)
                     }
                     .padding(.top, 4)

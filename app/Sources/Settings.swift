@@ -1,8 +1,10 @@
 import Foundation
 
 final class Settings: ObservableObject {
-    /// 104°F. Heat protection's slider marks it and can reset to it.
-    static let defaultHeatThresholdC = 40.0
+    /// 113°F, the usual top charging temperature for lithium-ion cells; past
+    /// it aging speeds up sharply. 104°F is ordinary for a Mac under load.
+    /// Heat protection's slider marks it and can reset to it.
+    static let defaultHeatThresholdC = 45.0
     static let shared = Settings()
     private let d = UserDefaults.standard
 
