@@ -29,6 +29,11 @@ final class Controller: ObservableObject {
     @Published var statusNote = ""
     @Published private(set) var gateClosed = false
     @Published private(set) var flow = PowerFlow()
+    /// Minutes until charging stops at the current target, or nil when not
+    /// charging or too early to say.
+    @Published private(set) var minutesToTarget: Int?
+    /// Charging current, smoothed so one spike doesn't swing the estimate.
+    private var smoothedChargeMA: Double?
     @Published private var chargeError: String?
     @Published private var dischargeError: String?
     var commandError: String? { dischargeError ?? chargeError }
@@ -50,11 +55,11 @@ final class Controller: ObservableObject {
             saveJobs()
             guard !restoringJobs, oldValue != topUpActive else { return }
             if topUpActive {
-                Notifier.post("Charge to Full Now started", "Charging to 100%. Back to your \(s.chargeLimit)% limit after.")
+                Notifier.post("Charge to Full Now started", "Charging to 100%. Back to the \(s.chargeLimit)% limit after.")
             } else if let why = topUpCancelReason {
                 Notifier.post("Charge to Full Now canceled", why)
             } else {
-                Notifier.post("Charge to Full Now finished", "Back to your \(s.chargeLimit)% limit.")
+                Notifier.post("Charge to Full Now finished", "Back to the \(s.chargeLimit)% limit.")
             }
             topUpCancelReason = nil
         }
@@ -70,7 +75,7 @@ final class Controller: ObservableObject {
             saveJobs()
             guard !restoringJobs, oldValue != dischargeActive else { return }
             Notifier.post(dischargeActive ? "Discharge started" : "Discharge finished",
-                          dischargeActive ? "Draining to your \(s.chargeLimit)% limit."
+                          dischargeActive ? "Draining to the \(s.chargeLimit)% limit."
                                           : "Holding at \(s.chargeLimit)%.")
         }
     }
@@ -291,6 +296,7 @@ final class Controller: ObservableObject {
 
         let snapshot = Battery.read()
         if battery != snapshot { battery = snapshot }
+        updateTimeToTarget()
         if let held = SMC.chargingHeld() {
             if !daemonUp { daemonUp = true }
             if !supported { supported = true }
@@ -595,6 +601,56 @@ final class Controller: ObservableObject {
         }
         statusNote = dischargeActive ? "Draining to \(s.chargeLimit)%" : ""
         tick()
+    }
+
+    /// The percentage charging is heading for right now.
+    var chargeTarget: Int { topUpActive || calibrationPhase == 2 ? 100 : s.chargeLimit }
+
+    /// Below 80% charging runs near full speed, so the mAh left at the
+    /// current rate is accurate there. Above 80% it slows a lot (at 82% and
+    /// 2.5 A, Apple said 59 minutes to full where the plain math said 25), so
+    /// that stretch is a share of Apple's own estimate, which models the
+    /// slowdown. Without Apple's estimate it falls back to the plain math,
+    /// which runs short.
+    private func updateTimeToTarget() {
+        let b = battery
+        guard b.isPluggedIn, b.isCharging, b.amperageMA > 50, b.maxCapacity > 1 else {
+            smoothedChargeMA = nil
+            if minutesToTarget != nil { minutesToTarget = nil }
+            return
+        }
+        let ma = Double(b.amperageMA)
+        let rate = smoothedChargeMA.map { $0 * 0.7 + ma * 0.3 } ?? ma
+        smoothedChargeMA = rate
+        let minutes = Self.minutesToCharge(
+            fromMAh: Double(b.currentCapacity), capacity: Double(b.maxCapacity),
+            toPercent: Double(chargeTarget), rateMA: rate,
+            appleMinutesToFull: b.timeToFullMinutes > 0 ? Double(b.timeToFullMinutes) : nil)
+        if minutesToTarget != minutes { minutesToTarget = minutes }
+    }
+
+    /// Pure, so it can be checked without a battery. nil once there.
+    static func minutesToCharge(fromMAh now: Double, capacity: Double, toPercent target: Double,
+                                rateMA: Double, appleMinutesToFull apple: Double?) -> Int? {
+        let fast = 0.8 * capacity                  // where charging starts slowing
+        let goal = capacity * target / 100
+        guard goal > now, rateMA > 0 else { return nil }
+        let plain = { (mAh: Double) in mAh / rateMA * 60 }
+
+        // The near-full-speed part, up to 80% or the goal, whichever is lower.
+        var minutes = plain(max(0, min(goal, fast) - now))
+        if goal > fast {
+            let start = max(now, fast)
+            if let apple {
+                // Apple's estimate minus the fast part is the slow stretch from
+                // `start` to 100%; take the share of it that reaches the goal.
+                let slowToFull = max(apple - minutes, plain(capacity - start))
+                minutes += slowToFull * (goal - start) / (capacity - start)
+            } else {
+                minutes += plain(goal - start)
+            }
+        }
+        return max(1, Int(minutes.rounded()))
     }
 
     /// Charge to Full Now clicked in the battery menu, taken on as a top up.
