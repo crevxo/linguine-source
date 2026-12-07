@@ -6,8 +6,8 @@ set -e
 cd "$(dirname "$0")"
 
 APP="dist/Linguine.app"
-VERSION="1.9.2"
-BUILD="22"
+VERSION="1.9.3"
+BUILD="23"
 echo "==> compiling"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"

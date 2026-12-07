@@ -14,6 +14,8 @@ struct BatterySnapshot: Equatable {
     var maxCapacity = 0
     var nominalCapacity = 0
     var timeToFullMinutes = -1
+    var currentCapacity = 0      // mAh in the battery now
+    var amperageMA = 0           // positive while charging, negative while draining
     var timeToEmptyMinutes = -1
     var adapterWatts = 0         // the rating printed on the charger
 }
@@ -70,6 +72,8 @@ enum Battery {
         let nominal = mAh("NominalChargeCapacity") ?? maxCap
 
         s.maxCapacity = maxCap
+        s.currentCapacity = current
+        s.amperageMA = prop("Amperage") ?? 0
         s.designCapacity = design
         s.nominalCapacity = nominal
         s.rawPercent = maxCap > 0 ? Double(current) / Double(maxCap) * 100 : 0

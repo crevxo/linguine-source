@@ -369,10 +369,13 @@ struct RootView: View {
                         f.batteryWatts > 0.2 ? "Charging the battery" : "Battery not charging",
                         swatch: Color.linguineBlue)
                 wattRow(String(format: "%.1f W", f.systemWatts), pct(f.systemWatts / total),
-                        "Running the Mac", swatch: nil)
+                        "Running the Mac", swatch: Color.secondary.opacity(0.25))
+                if let m = c.minutesToTarget {
+                    wattRow(timeString(m), nil, c.chargeTarget >= 100 ? "Until 100%" : "Until \(c.chargeTarget)% limit", swatch: nil)
+                }
             } else {
                 wattRow(String(format: "%.1f W", f.systemWatts), nil,
-                        "Running the Mac", swatch: Color.linguineBlue)
+                        "Running the Mac", swatch: nil)
                 if c.battery.timeToEmptyMinutes > 0 {
                     wattRow(timeString(c.battery.timeToEmptyMinutes), nil,
                             "Until empty, at the current rate", swatch: nil)
@@ -384,7 +387,10 @@ struct RootView: View {
     private func wattRow(_ value: String, _ share: String?, _ label: String,
                          swatch: Color?) -> some View {
         HStack(spacing: 8) {
-            Circle().fill(swatch ?? Color.secondary.opacity(0.25)).frame(width: 7, height: 7)
+            // Dots key the rows to the bar, which only shows on the charger.
+            if c.flow.pluggedIn {
+                Circle().fill(swatch ?? .clear).frame(width: 7, height: 7)
+            }
             Text(value).font(.ui.weight(.semibold)).monospacedDigit().fixedSize()
                 .frame(minWidth: 52, alignment: .leading)
             if let sh = share {
@@ -407,7 +413,7 @@ struct RootView: View {
     private var appList: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
-                Text("Which apps use the most power").font(.ui).foregroundStyle(.secondary)
+                Text("Battery usage").font(.ui).foregroundStyle(.secondary)
                 Explain(text: """
                     How much of the processor each app used in the last \
                     second. Watts are an estimate and don’t include the screen.
@@ -424,11 +430,7 @@ struct RootView: View {
             }
 
             if power.apps.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(power.sampling ? "Measuring…" : "No reading yet.").font(.ui)
-                    Text("Select Refresh to measure app power use.")
-                        .font(.ui).foregroundStyle(.secondary)
-                }
+                Text(power.sampling ? "Measuring…" : "No reading yet.").font(.ui)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.vertical, 6)
             } else {
@@ -478,16 +480,14 @@ struct RootView: View {
             }
 
             if schedule.tasks.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("No scheduled tasks.").font(.ui)
-                    Text("Add a time for Charge to Full Now, a limit change, or another action.")
-                        .font(.ui).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+                Text("No scheduled tasks.").font(.ui)
                 .padding(.vertical, 4)
             } else {
-                VStack(spacing: 12) {
-                    ForEach($schedule.tasks) { $task in taskRow($task) }
+                VStack(spacing: 10) {
+                    ForEach($schedule.tasks) { $task in
+                        if task.id != schedule.tasks.first?.id { Divider() }
+                        taskRow($task)
+                    }
                 }
             }
 
@@ -554,8 +554,6 @@ struct RootView: View {
                 Spacer()
             }
         }
-        .padding(10)
-        .background(RoundedRectangle(cornerRadius: 10).fill(.quaternary))
     }
 
     // MARK: stats
@@ -580,16 +578,19 @@ struct RootView: View {
                 statRow("Times fully used", "\(b.cycleCount)", nil)
             }
 
-            statGroup("Right now", explain: """
+            // Rows for the helper and charge control appear only when
+            // something is wrong; working normally is not news.
+            let helperDown = !c.daemonUp
+            let controlNote: String? = !c.supported ? "Not on this Mac"
+                : (c.usesAppleLimit && !c.limitAvailable) ? "Only by switching the charger" : nil
+            statGroup("Right now", explain: helperDown ? """
                 The helper is the part of Linguine that controls charging. \
-                If it isn’t working, Linguine can only watch.
-                """) {
+                If it isn’t running, Linguine can only watch.
+                """ : nil) {
                 statRow("Charging", chargingStatus, nil)
                 if c.isDischarging { statRow("Charger", "Skipped, using battery", nil) }
-                statRow("Background helper", c.daemonUp ? "Working" : "Not running", nil)
-                statRow("Controls charging", !c.supported ? "Not on this Mac"
-                        : c.usesAppleLimit ? (c.limitAvailable ? "Through macOS" : "Only by switching the charger")
-                        : "Directly", nil)
+                if helperDown { statRow("Background helper", "Not running", nil) }
+                if let n = controlNote { statRow("Controls charging", n, nil) }
             }
 
             statGroup("Charger", explain: c.flow.pluggedIn ? """
@@ -608,7 +609,7 @@ struct RootView: View {
                       explain: nil) {
                 Sparkline(values: history.samples.map(\.level), minSpan: 6)
                     .frame(height: 38)
-                statRow(c.battery.isCharging ? "Time until full" : "Battery time left", timeEstimate, nil)
+                statRow(c.battery.isCharging ? (c.chargeTarget >= 100 ? "Time until 100%" : "Time until \(c.chargeTarget)% limit") : "Battery time left", timeEstimate, nil)
             }
 
             statGroup("Battery temperature", explain: """
@@ -628,7 +629,7 @@ struct RootView: View {
     private var timeEstimate: String {
         // On the charger and not charging, nothing is running out.
         if c.battery.isPluggedIn, !c.battery.isCharging { return "Plugged in" }
-        let m = c.battery.isCharging ? c.battery.timeToFullMinutes : c.battery.timeToEmptyMinutes
+        let m = c.battery.isCharging ? (c.minutesToTarget ?? -1) : c.battery.timeToEmptyMinutes
         guard m > 0 else { return "Estimating…" }
         return timeString(m)
     }
@@ -660,9 +661,10 @@ struct RootView: View {
     /// On macOS 27 Linguine never holds the gate itself, so gateClosed would
     /// always read "Allowed" even while macOS is holding at the limit.
     private var chargingStatus: String {
+        if !c.battery.isPluggedIn { return "Not plugged in" }
         guard c.usesAppleLimit else { return c.gateClosed ? "Paused by Linguine" : "On" }
         if c.isChargerCut { return "Off, using battery" }
-        if c.mode == .limiting, c.limitAvailable { return "Paused at your \(settings.chargeLimit)% limit" }
+        if c.mode == .limiting, c.limitAvailable { return "Paused at \(settings.chargeLimit)% limit" }
         return "On"
     }
 
@@ -818,11 +820,10 @@ struct RootView: View {
                     HStack(spacing: 6) {
                         Text("Charge to Full Now time limit").font(.ui.weight(.medium))
                         Explain(text: """
-                            Gives up after this long. It also stops if you \
-                            stay unplugged for 10 minutes.
+                            It also stops after 10 minutes unplugged.
                             """)
                     }
-                    Text("Keeps a Charge to Full Now from staying on if you never plug in or it can’t reach 100%.")
+                    Text("Stops it if it hasn’t reached 100% by then.")
                         .font(.ui).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -888,8 +889,8 @@ struct RootView: View {
                     HStack(spacing: 6) {
                         Text("Calibrate battery").font(.ui.weight(.medium))
                         Explain(text: """
-                            Drains to 5%, then charges to 100%. Only fixes a \
-                            wrong percentage, not battery health.
+                            Drains to 5%, then charges to 100%. It doesn’t \
+                            improve battery health.
                             """)
                     }
                     Text("For an inaccurate battery percentage.")
