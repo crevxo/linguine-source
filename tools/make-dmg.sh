@@ -14,13 +14,13 @@ swift tools/makedmgbackground.swift "$WORK/bg.png" 1
 swift tools/makedmgbackground.swift "$WORK/bg@2x.png" 2
 tiffutil -cathidpicheck "$WORK/bg.png" "$WORK/bg@2x.png" -out "$WORK/bg.tiff" >/dev/null
 cat > "$WORK/settings.py" <<PY
-files = ["dist/Linguine.app"]
+files = ["dist/Linguine.app", "tools/Opening Help.txt"]
 symlinks = {"Applications": "/Applications"}
 background = "$WORK/bg.tiff"
-window_rect = ((200, 200), (640, 400))
+window_rect = ((200, 200), (640, 472))
 icon_size = 112
 text_size = 13
-icon_locations = {"Linguine.app": (170, 190), "Applications": (470, 190)}
+icon_locations = {"Linguine.app": (170, 146), "Applications": (470, 146), "Opening Help.txt": (518, 341)}
 show_status_bar = False
 show_tab_view = False
 show_toolbar = False
@@ -28,6 +28,7 @@ show_pathbar = False
 show_sidebar = False
 format = "UDZO"
 PY
-rm -f dist/Linguine.dmg
-"$TOOLS/bin/dmgbuild" -s "$WORK/settings.py" "Linguine" dist/Linguine.dmg
+"$TOOLS/bin/dmgbuild" -s "$WORK/settings.py" "Linguine" "$WORK/Linguine.dmg"
+hdiutil verify "$WORK/Linguine.dmg" >/dev/null
+mv -f "$WORK/Linguine.dmg" dist/Linguine.dmg
 echo "==> done: dist/Linguine.dmg"
