@@ -629,6 +629,7 @@ struct RootView: View {
     private var timeEstimate: String {
         // On the charger and not charging, nothing is running out.
         if c.battery.isPluggedIn, !c.battery.isCharging { return "Plugged in" }
+        if c.battery.isCharging, c.reachedTarget { return "Reached" }
         let m = c.battery.isCharging ? (c.minutesToTarget ?? -1) : c.battery.timeToEmptyMinutes
         guard m > 0 else { return "Estimating…" }
         return timeString(m)
@@ -661,9 +662,10 @@ struct RootView: View {
     /// On macOS 27 Linguine never holds the gate itself, so gateClosed would
     /// always read "Allowed" even while macOS is holding at the limit.
     private var chargingStatus: String {
+        // First: a charger Linguine has cut reads as unplugged.
+        if c.isDischarging || c.isChargerCut { return "Off, using battery" }
         if !c.battery.isPluggedIn { return "Not plugged in" }
         guard c.usesAppleLimit else { return c.gateClosed ? "Paused by Linguine" : "On" }
-        if c.isChargerCut { return "Off, using battery" }
         if c.mode == .limiting, c.limitAvailable { return "Paused at \(settings.chargeLimit)% limit" }
         return "On"
     }

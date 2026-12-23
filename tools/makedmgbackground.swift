@@ -1,7 +1,7 @@
 import AppKit
 
 // Finder overlays the app, Applications shortcut and accessible text guide.
-let size = CGSize(width: 640, height: 472)
+let size = CGSize(width: 640, height: 490)
 func up(_ p: CGPoint) -> CGPoint { CGPoint(x: p.x, y: size.height - p.y) }   // Finder counts from the top
 func c(_ h: UInt32, _ a: CGFloat = 1) -> NSColor {
     NSColor(srgbRed: CGFloat(h >> 16 & 255) / 255, green: CGFloat(h >> 8 & 255) / 255, blue: CGFloat(h & 255) / 255, alpha: a)
@@ -43,19 +43,21 @@ func line(_ string: String, _ top: CGFloat, _ points: CGFloat, _ weight: NSFont.
 
 line("Drag Linguine into Applications", 24, 19, .semibold)
 line("Then open Linguine from Applications.", 51, 14, .regular)
+// Finder's title, path and status bars take about 84 points off the bottom when
+// they are all on, so the last step ends above 400.
 c(0xFFFFFF, 0.76).setFill()
-NSBezierPath(roundedRect: NSRect(x: 24, y: 27, width: 592, height: 181),
+NSBezierPath(roundedRect: NSRect(x: 24, y: size.height - 425, width: 592, height: 181),
              xRadius: 19, yRadius: 19).fill()
 // Center the document and its Finder caption in the right column.
 c(0x242640, 0.10).setFill()
-NSRect(x: 420, y: 47, width: 1, height: 141).fill()
-line("If Apple can’t verify Linguine", 283, 16, .semibold, x: 46)
-line("Only continue if you trust this download.", 308, 13, .regular, x: 46)
+NSRect(x: 420, y: size.height - 405, width: 1, height: 141).fill()
+line("If Apple can’t verify Linguine", 263, 16, .semibold, x: 46)
+line("Only continue if you trust this download.", 288, 13, .regular, x: 46)
 let steps = ["Dismiss the alert and open System Settings.",
              "Choose Privacy & Security. Scroll to Security.",
              "Click Open Anyway beside Linguine and confirm."]
 for (index, step) in steps.enumerated() {
-    let top = CGFloat(338 + 29 * index)
+    let top = CGFloat(318 + 29 * index)
     c(0x2F55D7).setFill()
     NSBezierPath(ovalIn: NSRect(x: 46, y: size.height - top - 20, width: 20, height: 20)).fill()
     line(String(index + 1), top + 2, 12, .bold, x: 52, color: 0xFFFFFF)

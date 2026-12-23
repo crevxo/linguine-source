@@ -603,8 +603,13 @@ final class Controller: ObservableObject {
         tick()
     }
 
-    /// The percentage charging is heading for right now.
-    var chargeTarget: Int { topUpActive || calibrationPhase == 2 ? 100 : s.chargeLimit }
+    /// The percentage charging is heading for right now. Without macOS's limit
+    /// on macOS 27, nothing stops it short of full.
+    var chargeTarget: Int {
+        if usesAppleLimit, !limitAvailable { return 100 }
+        return topUpActive || calibrationPhase == 2 ? 100 : s.chargeLimit
+    }
+    var reachedTarget: Bool { level >= Double(chargeTarget) }
 
     /// Below 80% charging runs near full speed, so the mAh left at the
     /// current rate is accurate there. Above 80% it slows a lot (at 82% and
@@ -623,7 +628,9 @@ final class Controller: ObservableObject {
         let rate = smoothedChargeMA.map { $0 * 0.7 + ma * 0.3 } ?? ma
         smoothedChargeMA = rate
         let minutes = Self.minutesToCharge(
-            fromMAh: Double(b.currentCapacity), capacity: Double(b.maxCapacity),
+            // From the percentage the limit follows, which can sit a point or
+            // two away from the raw mAh.
+            fromMAh: Double(b.maxCapacity) * level / 100, capacity: Double(b.maxCapacity),
             toPercent: Double(chargeTarget), rateMA: rate,
             appleMinutesToFull: b.timeToFullMinutes > 0 ? Double(b.timeToFullMinutes) : nil)
         if minutesToTarget != minutes { minutesToTarget = minutes }

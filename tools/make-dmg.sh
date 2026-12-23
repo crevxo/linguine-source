@@ -17,10 +17,10 @@ cat > "$WORK/settings.py" <<PY
 files = ["dist/Linguine.app", "tools/Opening Help.txt"]
 symlinks = {"Applications": "/Applications"}
 background = "$WORK/bg.tiff"
-window_rect = ((200, 200), (640, 472))
+window_rect = ((200, 200), (640, 490))
 icon_size = 112
 text_size = 13
-icon_locations = {"Linguine.app": (170, 146), "Applications": (470, 146), "Opening Help.txt": (518, 341)}
+icon_locations = {"Linguine.app": (170, 146), "Applications": (470, 146), "Opening Help.txt": (518, 321)}
 show_status_bar = False
 show_tab_view = False
 show_toolbar = False
